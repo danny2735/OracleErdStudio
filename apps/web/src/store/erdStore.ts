@@ -30,6 +30,7 @@ import {
   signInWithGoogle,
 } from '../drive/googleDrive';
 import { DrivePoller } from '../drive/driveSync';
+import { mergeErdDocuments } from '../drive/mergeErd';
 
 interface ToastState {
   type: 'info' | 'success' | 'error';
@@ -76,6 +77,7 @@ interface ErdState {
   driveFileName: string | null;
   driveWebViewLink: string | null;
   driveRevisionId: string | null;
+  driveBaseDoc: ErdDocument | null;
   driveLastModifiedBy: string;
   driveSyncStatus: DriveSyncStatus;
   driveConflict: DriveConflictInfo | null;
@@ -219,7 +221,7 @@ export const useErdStore = create<ErdState>((set, get) => {
     drivePoller = new DrivePoller({
       accessToken,
       fileId,
-      intervalMs: 5000,
+      intervalMs: 3000,
       getKnownRevisionId: () => get().driveRevisionId,
       getKnownRole: () => get().role,
       onRoleChanged: (newRole) => {
@@ -231,25 +233,11 @@ export const useErdStore = create<ErdState>((set, get) => {
             : 'Google Drive 권한이 열람 전용(Viewer)으로 변경되었습니다.'
         );
       },
-      onRemoteUpdateDetected: (meta: DriveFileMeta) => {
-        const st = get();
-        if (st.hasUnsavedChanges && st.role === 'editor') {
-          set({
-            driveSyncStatus: 'conflict',
-            driveConflict: {
-              remoteRevisionId: meta.revisionId,
-              modifiedBy: meta.lastModifiedBy || '다른 사용자',
-              modifiedTime: meta.modifiedTime,
-            },
-          });
-          st.showToast(
-            'error',
-            `${meta.lastModifiedBy || '다른 사용자'}님이 Drive 파일을 수정했습니다. 상단 배너에서 충돌을 해결해 주세요.`
-          );
-        } else {
-          // Viewer or idle Editor: seamlessly pull latest version from Google Drive
-          void st.syncFromDriveNow(false);
-        }
+      onRemoteUpdateDetected: () => {
+        // Skip polling pull if a save is already actively in flight (save handles merge+retry)
+        if (get().driveSyncStatus === 'saving') return;
+        // Automatically pull and 3-Way merge remote changes without erasing local edits!
+        void get().syncFromDriveNow(false);
       },
     });
     drivePoller.start();
@@ -278,6 +266,7 @@ export const useErdStore = create<ErdState>((set, get) => {
     driveFileName: null,
     driveWebViewLink: null,
     driveRevisionId: null,
+    driveBaseDoc: null,
     driveLastModifiedBy: '',
     driveSyncStatus: 'local',
     driveConflict: null,
@@ -938,6 +927,7 @@ export const useErdStore = create<ErdState>((set, get) => {
           driveFileName: loaded.meta.name,
           driveWebViewLink: loaded.meta.webViewLink ?? null,
           driveRevisionId: loaded.meta.revisionId,
+          driveBaseDoc: cloneDoc(loaded.document),
           driveLastModifiedBy: loaded.meta.lastModifiedBy,
           driveSyncStatus: 'synced',
           driveConflict: null,
@@ -978,12 +968,14 @@ export const useErdStore = create<ErdState>((set, get) => {
       }
       set({ driveSyncStatus: 'saving' });
       try {
-        const created = await createDriveErdFile(token, get().doc, fileName);
+        const currentDocSnapshot = cloneDoc(get().doc);
+        const created = await createDriveErdFile(token, currentDocSnapshot, fileName);
         set({
           driveFileId: created.id,
           driveFileName: created.name,
           driveWebViewLink: created.webViewLink ?? null,
           driveRevisionId: created.revisionId,
+          driveBaseDoc: currentDocSnapshot,
           driveLastModifiedBy: created.lastModifiedBy || get().googleUser?.name || '',
           driveSyncStatus: 'synced',
           driveConflict: null,
@@ -1019,49 +1011,117 @@ export const useErdStore = create<ErdState>((set, get) => {
         window.clearTimeout(driveSaveTimer);
         driveSaveTimer = null;
       }
-      const { googleAccessToken, driveFileId, doc, role, driveRevisionId, showToast } = get();
-      if (!googleAccessToken || !driveFileId || role !== 'editor') return false;
-
-      set({ driveSyncStatus: 'saving' });
-      try {
-        const updatedMeta = await saveDriveErdFile(googleAccessToken, driveFileId, doc, {
-          expectedRevisionId: driveRevisionId,
-          force,
-        });
-        const nextFileName = updatedMeta.name || get().driveFileName;
-        set((prev) => ({
-          driveFileName: nextFileName,
-          driveRevisionId: updatedMeta.revisionId || driveRevisionId,
-          driveLastModifiedBy: updatedMeta.lastModifiedBy || prev.googleUser?.name || '',
-          driveFiles: prev.driveFiles.map((f) =>
-            f.id === driveFileId
-              ? { ...f, name: nextFileName || f.name, modifiedTime: updatedMeta.modifiedTime ?? f.modifiedTime }
-              : f
-          ),
-          driveSyncStatus: 'synced',
-          driveConflict: null,
-          hasUnsavedChanges: false,
-          lastSavedAt: new Date().toLocaleTimeString('ko-KR'),
-        }));
-        if (!silent) showToast('success', 'Google Drive에 저장되었습니다.');
-        return true;
-      } catch (err: any) {
-        if (err instanceof DriveConflictError) {
-          set({
-            driveSyncStatus: 'conflict',
-            driveConflict: {
-              remoteRevisionId: err.remoteMeta.revisionId,
-              modifiedBy: err.remoteMeta.lastModifiedBy || '다른 사용자',
-              modifiedTime: err.remoteMeta.modifiedTime,
-            },
-          });
-          showToast('error', err.message);
-          return false;
-        }
-        set({ driveSyncStatus: 'error' });
-        showToast('error', err?.message || 'Google Drive 저장 중 오류가 발생했습니다.');
+      const initial = get();
+      if (!initial.googleAccessToken || !initial.driveFileId || initial.role !== 'editor') {
         return false;
       }
+
+      const token = initial.googleAccessToken;
+      const fileId = initial.driveFileId;
+      const MAX_MERGE_RETRIES = 3;
+
+      set({ driveSyncStatus: 'saving' });
+
+      let mergedWithRemoteBy: string | null = null;
+
+      for (let attempt = 0; attempt <= MAX_MERGE_RETRIES; attempt++) {
+        const current = get();
+        const docToSave = cloneDoc(current.doc);
+        const expectedRev = current.driveRevisionId;
+
+        try {
+          const updatedMeta = await saveDriveErdFile(token, fileId, docToSave, {
+            expectedRevisionId: expectedRev,
+            force,
+          });
+          const nextFileName = updatedMeta.name || current.driveFileName;
+
+          // Check if user kept typing while PATCH was in flight
+          const editedDuringSave =
+            JSON.stringify({ ...get().doc, updatedAt: '' }) !==
+            JSON.stringify({ ...docToSave, updatedAt: '' });
+
+          set((prev) => ({
+            driveFileName: nextFileName,
+            driveRevisionId: updatedMeta.revisionId || expectedRev,
+            driveBaseDoc: docToSave,
+            driveLastModifiedBy: updatedMeta.lastModifiedBy || prev.googleUser?.name || '',
+            driveFiles: prev.driveFiles.map((f) =>
+              f.id === fileId
+                ? {
+                    ...f,
+                    name: nextFileName || f.name,
+                    modifiedTime: updatedMeta.modifiedTime ?? f.modifiedTime,
+                  }
+                : f
+            ),
+            driveSyncStatus: editedDuringSave ? 'dirty' : 'synced',
+            driveConflict: null,
+            hasUnsavedChanges: editedDuringSave,
+            lastSavedAt: new Date().toLocaleTimeString('ko-KR'),
+          }));
+
+          if (editedDuringSave) {
+            if (driveSaveTimer) window.clearTimeout(driveSaveTimer);
+            driveSaveTimer = window.setTimeout(() => {
+              driveSaveTimer = null;
+              void get().saveCurrentToDrive({ silent: true });
+            }, 1000);
+          }
+
+          if (mergedWithRemoteBy) {
+            get().showToast(
+              'success',
+              `${mergedWithRemoteBy}님의 변경사항과 자동 병합하여 저장했습니다.`
+            );
+          } else if (!silent) {
+            get().showToast('success', 'Google Drive에 저장되었습니다.');
+          }
+          return true;
+        } catch (err: any) {
+          if (err instanceof DriveConflictError) {
+            // Automatically fetch remote version, 3-Way merge, and retry saving!
+            if (attempt < MAX_MERGE_RETRIES && get().driveBaseDoc) {
+              try {
+                const remoteLoaded = await loadDriveErdFile(token, fileId);
+                const latestBase = get().driveBaseDoc ?? remoteLoaded.document;
+                const latestLocal = get().doc;
+                const { merged } = mergeErdDocuments(latestBase, latestLocal, remoteLoaded.document);
+                mergedWithRemoteBy = remoteLoaded.meta.lastModifiedBy || '팀원';
+
+                set({
+                  doc: merged,
+                  driveFileName: remoteLoaded.meta.name,
+                  driveRevisionId: remoteLoaded.meta.revisionId,
+                  driveBaseDoc: cloneDoc(remoteLoaded.document),
+                  driveLastModifiedBy: remoteLoaded.meta.lastModifiedBy,
+                  driveConflict: null,
+                });
+                continue;
+              } catch {
+                // Fall through to conflict banner if remote fetch fails
+              }
+            }
+
+            set({
+              driveSyncStatus: 'conflict',
+              driveConflict: {
+                remoteRevisionId: err.remoteMeta.revisionId,
+                modifiedBy: err.remoteMeta.lastModifiedBy || '다른 사용자',
+                modifiedTime: err.remoteMeta.modifiedTime,
+              },
+            });
+            get().showToast('error', err.message);
+            return false;
+          }
+
+          set({ driveSyncStatus: 'error' });
+          get().showToast('error', err?.message || 'Google Drive 저장 중 오류가 발생했습니다.');
+          return false;
+        }
+      }
+
+      return false;
     },
 
     syncFromDriveNow: async (silent = false) => {
@@ -1069,10 +1129,53 @@ export const useErdStore = create<ErdState>((set, get) => {
       if (!googleAccessToken || !driveFileId) return;
       try {
         const loaded = await loadDriveErdFile(googleAccessToken, driveFileId);
+        const st = get();
+
+        // If user has active unsaved edits, 3-Way merge remote changes seamlessly instead of overwriting!
+        if (st.hasUnsavedChanges && st.role === 'editor' && st.driveBaseDoc) {
+          const { merged, summary } = mergeErdDocuments(
+            st.driveBaseDoc,
+            st.doc,
+            loaded.document
+          );
+          set({
+            doc: merged,
+            driveFileName: loaded.meta.name,
+            driveRevisionId: loaded.meta.revisionId,
+            driveBaseDoc: cloneDoc(loaded.document),
+            driveLastModifiedBy: loaded.meta.lastModifiedBy,
+            driveSyncStatus: 'dirty',
+            driveConflict: null,
+            hasUnsavedChanges: true,
+            role: loaded.role,
+            roleLockedByDrive: true,
+            lastSavedAt: new Date().toLocaleTimeString('ko-KR'),
+          });
+
+          // Schedule auto-save so the merged document is pushed cleanly on top of the new revision
+          if (loaded.role === 'editor') {
+            if (driveSaveTimer) window.clearTimeout(driveSaveTimer);
+            driveSaveTimer = window.setTimeout(() => {
+              driveSaveTimer = null;
+              void get().saveCurrentToDrive({ silent: true });
+            }, 1000);
+          }
+
+          if (!silent && summary.hadBothSideChanges) {
+            showToast(
+              'info',
+              `${loaded.meta.lastModifiedBy || '팀원'}님의 변경사항을 내 작업에 자동 병합했습니다.`
+            );
+          }
+          return;
+        }
+
+        // Clean sync (Viewer or idle Editor)
         set({
           doc: loaded.document,
           driveFileName: loaded.meta.name,
           driveRevisionId: loaded.meta.revisionId,
+          driveBaseDoc: cloneDoc(loaded.document),
           driveLastModifiedBy: loaded.meta.lastModifiedBy,
           driveSyncStatus: 'synced',
           driveConflict: null,
@@ -1111,6 +1214,7 @@ export const useErdStore = create<ErdState>((set, get) => {
         driveFileName: null,
         driveWebViewLink: null,
         driveRevisionId: null,
+        driveBaseDoc: null,
         driveLastModifiedBy: '',
         driveSyncStatus: 'local',
         driveConflict: null,

@@ -181,7 +181,7 @@ export function DriveModal({ onClose, onFileLoaded }: DriveModalProps) {
                         </strong>
                       </span>
                       <span>·</span>
-                      <span>5초 자동 변경 감지 활성</span>
+                      <span>3초 자동 병합 동기화 활성</span>
                       {driveLastModifiedBy && (
                         <>
                           <span>·</span>
