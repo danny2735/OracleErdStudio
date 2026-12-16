@@ -1028,14 +1028,21 @@ export const useErdStore = create<ErdState>((set, get) => {
           expectedRevisionId: driveRevisionId,
           force,
         });
-        set({
+        const nextFileName = updatedMeta.name || get().driveFileName;
+        set((prev) => ({
+          driveFileName: nextFileName,
           driveRevisionId: updatedMeta.revisionId || driveRevisionId,
-          driveLastModifiedBy: updatedMeta.lastModifiedBy || get().googleUser?.name || '',
+          driveLastModifiedBy: updatedMeta.lastModifiedBy || prev.googleUser?.name || '',
+          driveFiles: prev.driveFiles.map((f) =>
+            f.id === driveFileId
+              ? { ...f, name: nextFileName || f.name, modifiedTime: updatedMeta.modifiedTime ?? f.modifiedTime }
+              : f
+          ),
           driveSyncStatus: 'synced',
           driveConflict: null,
           hasUnsavedChanges: false,
           lastSavedAt: new Date().toLocaleTimeString('ko-KR'),
-        });
+        }));
         if (!silent) showToast('success', 'Google Drive에 저장되었습니다.');
         return true;
       } catch (err: any) {

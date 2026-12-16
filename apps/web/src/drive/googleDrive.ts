@@ -318,13 +318,17 @@ export async function loadDriveErdFile(
   };
 }
 
+export function toDriveFileName(rawName: string): string {
+  const cleaned = rawName.trim().replace(/[\\/]+/g, '_') || 'oracle_model';
+  return /\.erd\.json$/i.test(cleaned) ? cleaned : `${cleaned}.erd.json`;
+}
+
 export async function createDriveErdFile(
   accessToken: string,
   doc: ErdDocument,
   fileName?: string
 ): Promise<DriveFileMeta> {
-  const baseName = (fileName || doc.name || 'oracle_model').trim();
-  const safeName = baseName.endsWith('.erd.json') ? baseName : `${baseName}.erd.json`;
+  const safeName = toDriveFileName(fileName || doc.name || 'oracle_model');
 
   const metadata = {
     name: safeName,
@@ -375,7 +379,7 @@ export async function saveDriveErdFile(
   accessToken: string,
   fileId: string,
   doc: ErdDocument,
-  options: { expectedRevisionId?: string | null; force?: boolean } = {}
+  options: { expectedRevisionId?: string | null; force?: boolean; syncFileName?: boolean } = {}
 ): Promise<DriveFileMeta> {
   // Optimistic concurrency check: verify remote version hasn't advanced before overwriting
   if (options.expectedRevisionId && !options.force) {
@@ -389,17 +393,49 @@ export async function saveDriveErdFile(
   }
 
   const fields = encodeURIComponent(FILE_META_FIELDS);
-  const resp = await fetch(
-    `${DRIVE_UPLOAD_API}/files/${encodeURIComponent(fileId)}?uploadType=media&supportsAllDrives=true&fields=${fields}`,
-    {
-      method: 'PATCH',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json; charset=UTF-8',
-      },
-      body: JSON.stringify({ ...doc, updatedAt: new Date().toISOString() }, null, 2),
-    }
-  );
+  const payloadJson = JSON.stringify({ ...doc, updatedAt: new Date().toISOString() }, null, 2);
+  const shouldSyncName = options.syncFileName !== false && Boolean(doc.name?.trim());
+
+  let resp: Response;
+  if (shouldSyncName) {
+    const metadata = {
+      name: toDriveFileName(doc.name),
+      mimeType: 'application/json',
+    };
+    const boundary = 'ora_erd_patch_' + Date.now();
+    const multipartBody =
+      `--${boundary}\r\n` +
+      `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+      `${JSON.stringify(metadata)}\r\n` +
+      `--${boundary}\r\n` +
+      `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+      `${payloadJson}\r\n` +
+      `--${boundary}--`;
+
+    resp = await fetch(
+      `${DRIVE_UPLOAD_API}/files/${encodeURIComponent(fileId)}?uploadType=multipart&supportsAllDrives=true&fields=${fields}`,
+      {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+        },
+        body: multipartBody,
+      }
+    );
+  } else {
+    resp = await fetch(
+      `${DRIVE_UPLOAD_API}/files/${encodeURIComponent(fileId)}?uploadType=media&supportsAllDrives=true&fields=${fields}`,
+      {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json; charset=UTF-8',
+        },
+        body: payloadJson,
+      }
+    );
+  }
   if (!resp.ok) {
     if (resp.status === 403) {
       throw new Error('수정 권한이 없는 파일입니다 (열람 전용).');
