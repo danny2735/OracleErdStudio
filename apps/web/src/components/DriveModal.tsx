@@ -48,6 +48,7 @@ export function DriveModal({ onClose, onFileLoaded }: DriveModalProps) {
   const saveCurrentToDrive = useErdStore((s) => s.saveCurrentToDrive);
   const syncFromDriveNow = useErdStore((s) => s.syncFromDriveNow);
   const disconnectDriveFile = useErdStore((s) => s.disconnectDriveFile);
+  const resetToBlankDocument = useErdStore((s) => s.resetToBlankDocument);
   const showToast = useErdStore((s) => s.showToast);
 
   const hasBuiltInClientId = Boolean(getBuiltInGoogleClientId());
@@ -272,7 +273,7 @@ export function DriveModal({ onClose, onFileLoaded }: DriveModalProps) {
                       }}
                       className="flex items-center gap-1 px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium shrink-0 disabled:opacity-50"
                     >
-                      <FilePlus2 className="w-3.5 h-3.5" /> {busy ? '저장중...' : 'Drive에 저장'}
+                      <FilePlus2 className="w-3.5 h-3.5" /> {busy ? '저장중...' : '현재 화면 저장'}
                     </button>
                   </div>
 
@@ -305,6 +306,31 @@ export function DriveModal({ onClose, onFileLoaded }: DriveModalProps) {
                       <FolderOpen className="w-3.5 h-3.5" /> 열기
                     </button>
                   </div>
+                </div>
+
+                {/* Blank New Drive File Shortcut */}
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-900/70 border border-slate-800">
+                  <span className="text-[11px] text-slate-400">
+                    기존 테이블 없이 완전히 비어 있는 새 ERD로 시작하려면
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        resetToBlankDocument();
+                        await createNewDriveFile(newFileName || '새 Oracle ERD');
+                        setNewFileName('');
+                        onClose();
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/40 text-sky-200 font-medium shrink-0 disabled:opacity-40"
+                  >
+                    <FilePlus2 className="w-3 h-3" /> 빈 문서로 Drive에 새로 만들기
+                  </button>
                 </div>
 
                 {/* Recent & Shared Drive Files */}
@@ -397,57 +423,53 @@ export function DriveModal({ onClose, onFileLoaded }: DriveModalProps) {
             </section>
           )}
 
-          {/* Collapsible OAuth Client ID Settings */}
-          <section className="rounded-xl bg-slate-950 border border-slate-800 overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setShowSettings((v) => !v)}
-              className="w-full px-4 py-2.5 flex items-center justify-between text-slate-300 hover:bg-slate-900/70"
-            >
-              <span className="flex items-center gap-2 font-semibold">
-                <Settings className="w-3.5 h-3.5 text-slate-400" />
-                Google OAuth Client ID 설정
-                {hasBuiltInClientId && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-normal">
-                    배포 환경에 기본 설정됨
-                  </span>
+          {/* OAuth Client ID Settings — hidden completely when pre-configured in deployed build */}
+          {!hasBuiltInClientId && (
+            <section className="rounded-xl bg-slate-950 border border-slate-800 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowSettings((v) => !v)}
+                className="w-full px-4 py-2.5 flex items-center justify-between text-slate-300 hover:bg-slate-900/70"
+              >
+                <span className="flex items-center gap-2 font-semibold">
+                  <Settings className="w-3.5 h-3.5 text-slate-400" />
+                  Google OAuth Client ID 설정 (로컬 개발용)
+                </span>
+                {showSettings ? (
+                  <ChevronDown className="w-4 h-4 text-slate-500" />
+                ) : (
+                  <ChevronRight className="w-4 h-4 text-slate-500" />
                 )}
-              </span>
-              {showSettings ? (
-                <ChevronDown className="w-4 h-4 text-slate-500" />
-              ) : (
-                <ChevronRight className="w-4 h-4 text-slate-500" />
-              )}
-            </button>
+              </button>
 
-            {showSettings && (
-              <div className="px-4 pb-4 pt-1 space-y-2.5 border-t border-slate-800/70">
-                <p className="text-[11px] text-slate-400 leading-relaxed">
-                  Google Cloud Console에서 발급한 웹 앱 OAuth 2.0 Client ID를 입력하세요.
-                  정적 호스팅 배포 시 <code>VITE_GOOGLE_CLIENT_ID</code>로 한 번 넣어두면 팀원은 이 설정을 입력할 필요가 없습니다.
-                </p>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={clientIdInput}
-                    onChange={(e) => setClientIdInput(e.target.value)}
-                    placeholder="xxxxx.apps.googleusercontent.com"
-                    className="flex-1 bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 font-mono text-slate-200 outline-none focus:border-sky-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleSaveClientId}
-                    className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 font-medium shrink-0"
-                  >
-                    저장
-                  </button>
+              {showSettings && (
+                <div className="px-4 pb-4 pt-1 space-y-2.5 border-t border-slate-800/70">
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    로컬 테스트 시 Google Cloud Console에서 발급한 웹 앱 OAuth 2.0 Client ID를 입력하세요.
+                  </p>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={clientIdInput}
+                      onChange={(e) => setClientIdInput(e.target.value)}
+                      placeholder="xxxxx.apps.googleusercontent.com"
+                      className="flex-1 bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 font-mono text-slate-200 outline-none focus:border-sky-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveClientId}
+                      className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 font-medium shrink-0"
+                    >
+                      저장
+                    </button>
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    자세한 배포 및 발급 방법은 <code>docs/DEPLOY_AND_GOOGLE_DRIVE.md</code>를 참고하세요.
+                  </div>
                 </div>
-                <div className="text-[11px] text-slate-500">
-                  자세한 무료 배포 및 발급 방법은 <code>docs/DEPLOY_AND_GOOGLE_DRIVE.md</code>를 참고하세요.
-                </div>
-              </div>
-            )}
-          </section>
+              )}
+            </section>
+          )}
         </div>
       </div>
     </div>

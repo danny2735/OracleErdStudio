@@ -110,8 +110,9 @@ export function getBuiltInGoogleClientId(): string {
 
 export function getSavedGoogleClientId(): string {
   const builtIn = getBuiltInGoogleClientId();
-  if (typeof localStorage === 'undefined') return builtIn;
-  return (localStorage.getItem(STORAGE_CLIENT_ID_KEY) || builtIn || '').trim();
+  if (builtIn) return builtIn;
+  if (typeof localStorage === 'undefined') return '';
+  return (localStorage.getItem(STORAGE_CLIENT_ID_KEY) || '').trim();
 }
 
 export function setSavedGoogleClientId(clientId: string) {

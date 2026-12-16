@@ -95,6 +95,7 @@ interface ErdState {
   // Document metadata
   setDocMeta: (patch: Partial<Pick<ErdDocument, 'name' | 'schema'>>) => void;
   loadDocument: (doc: ErdDocument, resetHistory?: boolean) => void;
+  resetToBlankDocument: () => void;
 
   // Selection & View
   selectTable: (tableId: string | null) => void;
@@ -204,33 +205,7 @@ function createFreshBlankDoc(): ErdDocument {
     name: '새 Oracle ERD',
     schema: '',
     updatedAt: new Date().toISOString(),
-    tables: [
-      {
-        id: createId('tbl'),
-        name: 'TB_NEW_1',
-        logicalName: '새 테이블',
-        comment: '',
-        color: TABLE_COLORS[0].value,
-        x: 120,
-        y: 120,
-        columns: [
-          {
-            id: createId('col'),
-            name: 'ID',
-            logicalName: '식별자',
-            type: 'NUMBER(19)',
-            pk: true,
-            fk: false,
-            notNull: true,
-            unique: false,
-            autoIncrement: true,
-            defaultValue: '',
-            comment: '기본키',
-          },
-        ],
-        indexes: [],
-      },
-    ],
+    tables: [],
     relations: [],
   };
 }
@@ -397,6 +372,48 @@ export const useErdStore = create<ErdState>((set, get) => {
         persistLocalDraft(cloned);
         localChannel?.postMessage({ type: 'doc-update', doc: cloned });
       }
+    },
+
+    resetToBlankDocument: () => {
+      stopDrivePoller();
+      if (driveSaveTimer) {
+        window.clearTimeout(driveSaveTimer);
+        driveSaveTimer = null;
+      }
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(LOCAL_DRAFT_KEY);
+      }
+      const blank = createFreshBlankDoc();
+      set({
+        doc: blank,
+        past: [],
+        future: [],
+        selectedTableId: null,
+        selectedRelationId: null,
+        relationTool: null,
+        role: 'editor',
+        roleLockedByDrive: false,
+        driveFileId: null,
+        driveFileName: null,
+        driveWebViewLink: null,
+        driveRevisionId: null,
+        driveBaseDoc: null,
+        driveLastModifiedBy: '',
+        driveSyncStatus: 'local',
+        driveConflict: null,
+        driveLaunchAction: null,
+        driveCreateFolderId: null,
+        hasUnsavedChanges: false,
+      });
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('fileId');
+        url.searchParams.delete('state');
+        url.searchParams.delete('role');
+        window.history.replaceState({}, '', url.toString());
+      }
+      localChannel?.postMessage({ type: 'doc-update', doc: blank });
+      get().showToast('info', '새 빈 ERD 문서를 시작했습니다.');
     },
 
     selectTable: (tableId) => {

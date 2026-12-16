@@ -70,6 +70,7 @@ export function TopBar({
   const redo = useErdStore((s) => s.redo);
   const applyAutoLayout = useErdStore((s) => s.applyAutoLayout);
   const loadDocument = useErdStore((s) => s.loadDocument);
+  const resetToBlankDocument = useErdStore((s) => s.resetToBlankDocument);
   const saveCurrentToDrive = useErdStore((s) => s.saveCurrentToDrive);
   const syncFromDriveNow = useErdStore((s) => s.syncFromDriveNow);
   const showToast = useErdStore((s) => s.showToast);
@@ -348,8 +349,18 @@ export function TopBar({
 
               <div className="my-1 border-t border-slate-800" />
               <div className="px-3 py-1 text-[10px] font-semibold text-slate-500 uppercase">
-                로컬 파일 (.erd.json)
+                문서 / 로컬 파일 (.erd.json)
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setExportOpen(false);
+                  resetToBlankDocument();
+                }}
+                className="w-full text-left px-3 py-1.5 hover:bg-slate-800 text-amber-300 font-medium"
+              >
+                새 빈 문서 시작 (초기화)
+              </button>
               <button
                 type="button"
                 onClick={() => {
