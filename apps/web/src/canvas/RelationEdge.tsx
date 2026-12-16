@@ -6,16 +6,16 @@ import {
   getSmoothStepPath,
 } from '@xyflow/react';
 import { ErdRelation } from '../model/types';
+import { RoutedEdgeGeometry } from './edgeRouting';
 
 export interface RelationEdgeData extends Record<string, unknown> {
   relation: ErdRelation;
   isSelected: boolean;
+  routed?: RoutedEdgeGeometry;
 }
 
 export function RelationEdge({
   id,
-  source,
-  target,
   sourceX,
   sourceY,
   targetX,
@@ -27,20 +27,16 @@ export function RelationEdge({
   const edgeData = data as RelationEdgeData | undefined;
   const rel = edgeData?.relation;
   const isSelected = Boolean(edgeData?.isSelected);
-
-  const isSelfLoop = source === target;
+  const routed = edgeData?.routed;
 
   let edgePath: string;
   let labelX: number;
   let labelY: number;
 
-  if (isSelfLoop) {
-    // Draw a neat loop on the right side for self-referencing FK (e.g. DEPT -> PARENT_DEPT)
-    const loopW = 55;
-    const loopH = 55;
-    edgePath = `M ${sourceX} ${sourceY - 12} L ${sourceX + loopW} ${sourceY - 12} L ${sourceX + loopW} ${sourceY + loopH} L ${sourceX} ${sourceY + loopH}`;
-    labelX = sourceX + loopW;
-    labelY = sourceY + 22;
+  if (routed) {
+    edgePath = routed.svgPath;
+    labelX = routed.labelX;
+    labelY = routed.labelY;
   } else {
     [edgePath, labelX, labelY] = getSmoothStepPath({
       sourceX,
@@ -71,6 +67,9 @@ export function RelationEdge({
         ? 'url(#crows-zero-many-end)'
         : 'url(#crows-many-end)';
 
+  const startPt = routed?.points[0];
+  const endPt = routed?.points[routed.points.length - 1];
+
   return (
     <>
       <BaseEdge
@@ -84,6 +83,29 @@ export function RelationEdge({
           strokeDasharray: identifying ? undefined : '6 4',
         }}
       />
+      {/* Subtle root anchor dots so spread attachment points are clearly legible */}
+      {startPt && (
+        <circle
+          cx={startPt.x}
+          cy={startPt.y}
+          r={3}
+          fill={strokeColor}
+          stroke="#020617"
+          strokeWidth={1.2}
+          className="pointer-events-none"
+        />
+      )}
+      {endPt && (
+        <circle
+          cx={endPt.x}
+          cy={endPt.y}
+          r={3}
+          fill={strokeColor}
+          stroke="#020617"
+          strokeWidth={1.2}
+          className="pointer-events-none"
+        />
+      )}
       {rel && (
         <EdgeLabelRenderer>
           <div

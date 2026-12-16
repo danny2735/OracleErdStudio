@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   BackgroundVariant,
@@ -16,6 +16,7 @@ import { X } from 'lucide-react';
 import { useErdStore } from '../store/erdStore';
 import { TableNode, TableNodeData } from './TableNode';
 import { RelationEdge, RelationEdgeData } from './RelationEdge';
+import { routeAllRelations } from './edgeRouting';
 
 const nodeTypes = { tableNode: TableNode };
 const edgeTypes = { relationEdge: RelationEdge };
@@ -33,6 +34,9 @@ interface ErdCanvasProps {
 export function ErdCanvas({ canvasRef }: ErdCanvasProps) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const rfInstance = useRef<ReactFlowInstance<Node<TableNodeData>, Edge<RelationEdgeData>> | null>(null);
+  const [measuredDims, setMeasuredDims] = useState<
+    Record<string, { width: number; height: number }>
+  >({});
 
   const doc = useErdStore((s) => s.doc);
   const viewMode = useErdStore((s) => s.viewMode);
@@ -141,10 +145,14 @@ export function ErdCanvas({ canvasRef }: ErdCanvasProps) {
             c.comment.toLowerCase().includes(query)
         );
 
+      const measured = measuredDims[table.id];
+      const fallbackHeight = Math.max(120, 86 + table.columns.length * 29);
+
       return {
         id: table.id,
         type: 'tableNode',
         position: { x: table.x, y: table.y },
+        measured: measured ?? { width: 390, height: fallbackHeight },
         draggable: role === 'editor',
         data: {
           table,
@@ -155,36 +163,62 @@ export function ErdCanvas({ canvasRef }: ErdCanvasProps) {
         },
       };
     });
-  }, [doc.tables, viewMode, selectedTableId, relationTool?.sourceTableId, query, role]);
+  }, [doc.tables, viewMode, selectedTableId, relationTool?.sourceTableId, query, role, measuredDims]);
+
+  const routedGeometries = useMemo(() => {
+    return routeAllRelations(doc.tables, doc.relations, measuredDims);
+  }, [doc.tables, doc.relations, measuredDims]);
 
   const edges: Edge<RelationEdgeData>[] = useMemo(() => {
-    const tableById = new Map(doc.tables.map((t) => [t.id, t]));
     return doc.relations.map((rel) => {
-      const parent = tableById.get(rel.parentTableId);
-      const child = tableById.get(rel.childTableId);
-      const parentIsLeft = !parent || !child || parent.x <= child.x;
+      const routed = routedGeometries[rel.id];
+      const startSide = routed?.startSide ?? 'right';
+      const endSide = routed?.endSide ?? 'left';
       return {
         id: rel.id,
         source: rel.parentTableId,
         target: rel.childTableId,
-        sourceHandle: parentIsLeft ? 'right-source' : 'left-source',
-        targetHandle: parentIsLeft ? 'left-target' : 'right-target',
+        sourceHandle: `${startSide}-source`,
+        targetHandle: `${endSide}-target`,
         type: 'relationEdge',
         data: {
           relation: rel,
           isSelected: selectedRelationId === rel.id,
+          routed,
         },
       };
     });
-  }, [doc.relations, doc.tables, selectedRelationId]);
+  }, [doc.relations, routedGeometries, selectedRelationId]);
 
   const handleNodesChange = useCallback(
     (changes: NodeChange[]) => {
-      if (role !== 'editor') return;
+      // Always track measured dimensions (for both Editor & Viewer) so MiniMap renders nodes accurately
+      const dimUpdates: Record<string, { width: number; height: number }> = {};
+      let hasDimUpdate = false;
+
       for (const ch of changes) {
-        if (ch.type === 'position' && ch.position) {
+        if (ch.type === 'dimensions' && ch.dimensions && ch.dimensions.width > 0 && ch.dimensions.height > 0) {
+          dimUpdates[ch.id] = {
+            width: Math.round(ch.dimensions.width),
+            height: Math.round(ch.dimensions.height),
+          };
+          hasDimUpdate = true;
+        } else if (role === 'editor' && ch.type === 'position' && ch.position) {
           moveTable(ch.id, ch.position.x, ch.position.y);
         }
+      }
+
+      if (hasDimUpdate) {
+        setMeasuredDims((prev) => {
+          let changed = false;
+          for (const [id, d] of Object.entries(dimUpdates)) {
+            if (!prev[id] || prev[id].width !== d.width || prev[id].height !== d.height) {
+              changed = true;
+              break;
+            }
+          }
+          return changed ? { ...prev, ...dimUpdates } : prev;
+        });
       }
     },
     [moveTable, role]
@@ -367,6 +401,7 @@ export function ErdCanvas({ canvasRef }: ErdCanvasProps) {
         onPaneClick={handlePaneClick}
         nodesConnectable={role === 'editor'}
         nodesDraggable={role === 'editor'}
+        elevateEdgesOnSelect
         fitView
         fitViewOptions={{ padding: 0.16 }}
         minZoom={0.15}
@@ -377,8 +412,14 @@ export function ErdCanvas({ canvasRef }: ErdCanvasProps) {
         <Controls />
         <MiniMap
           className="hidden sm:block"
-          nodeColor={(n) => (n.data as TableNodeData)?.table?.color || '#475569'}
-          maskColor="rgba(2, 6, 23, 0.72)"
+          pannable
+          zoomable
+          bgColor="#0f172a"
+          nodeBorderRadius={4}
+          nodeStrokeWidth={2}
+          nodeStrokeColor="#e2e8f0"
+          nodeColor={(n) => (n.data as TableNodeData)?.table?.color || '#38bdf8'}
+          maskColor="rgba(2, 6, 23, 0.65)"
         />
       </ReactFlow>
     </div>

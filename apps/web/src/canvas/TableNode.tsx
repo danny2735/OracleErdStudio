@@ -98,7 +98,7 @@ export const TableNode = memo(({ data }: NodeProps) => {
 
   return (
     <div
-      className={`relative min-w-[350px] max-w-[460px] rounded-lg bg-slate-900/95 border transition-all shadow-xl ${
+      className={`group/card relative min-w-[350px] max-w-[460px] rounded-lg bg-slate-900/95 border transition-all shadow-xl ${
         isRelationSource
           ? 'border-emerald-400 ring-2 ring-emerald-400/50'
           : isSelected
@@ -108,30 +108,54 @@ export const TableNode = memo(({ data }: NodeProps) => {
         relationTool ? 'cursor-crosshair' : ''
       }`}
     >
-      {/* Connection Handles (Left & Right) */}
+      {/* 4-Side Connection Handles (Top, Bottom, Left, Right) — shown cleanly on hover */}
       <Handle
         type="target"
         position={Position.Left}
         id="left-target"
-        className="!w-2.5 !h-2.5 !bg-sky-400 !border-slate-900"
-      />
-      <Handle
-        type="source"
-        position={Position.Right}
-        id="right-source"
-        className="!w-2.5 !h-2.5 !bg-sky-400 !border-slate-900"
+        className="!w-2.5 !h-2.5 !bg-sky-400 !border-slate-900 !opacity-0 group-hover/card:!opacity-90 transition-opacity"
       />
       <Handle
         type="source"
         position={Position.Left}
         id="left-source"
-        className="!w-2 !h-2 !opacity-0 hover:!opacity-100 !bg-emerald-400 !border-slate-900"
+        className="!w-2.5 !h-2.5 !bg-sky-400 !border-slate-900 !opacity-0 group-hover/card:!opacity-90 transition-opacity"
+      />
+      <Handle
+        type="source"
+        position={Position.Right}
+        id="right-source"
+        className="!w-2.5 !h-2.5 !bg-sky-400 !border-slate-900 !opacity-0 group-hover/card:!opacity-90 transition-opacity"
       />
       <Handle
         type="target"
         position={Position.Right}
         id="right-target"
-        className="!w-2 !h-2 !opacity-0 hover:!opacity-100 !bg-emerald-400 !border-slate-900"
+        className="!w-2.5 !h-2.5 !bg-sky-400 !border-slate-900 !opacity-0 group-hover/card:!opacity-90 transition-opacity"
+      />
+      <Handle
+        type="target"
+        position={Position.Top}
+        id="top-target"
+        className="!w-2.5 !h-2.5 !bg-sky-400 !border-slate-900 !opacity-0 group-hover/card:!opacity-90 transition-opacity"
+      />
+      <Handle
+        type="source"
+        position={Position.Top}
+        id="top-source"
+        className="!w-2.5 !h-2.5 !bg-sky-400 !border-slate-900 !opacity-0 group-hover/card:!opacity-90 transition-opacity"
+      />
+      <Handle
+        type="source"
+        position={Position.Bottom}
+        id="bottom-source"
+        className="!w-2.5 !h-2.5 !bg-sky-400 !border-slate-900 !opacity-0 group-hover/card:!opacity-90 transition-opacity"
+      />
+      <Handle
+        type="target"
+        position={Position.Bottom}
+        id="bottom-target"
+        className="!w-2.5 !h-2.5 !bg-sky-400 !border-slate-900 !opacity-0 group-hover/card:!opacity-90 transition-opacity"
       />
 
       {/* Table Header: Comment/Alias -> Physical Name (separated cells) */}
