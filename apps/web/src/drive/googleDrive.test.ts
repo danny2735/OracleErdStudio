@@ -30,13 +30,13 @@ describe('Serverless Google Drive Client & Sync', () => {
     expect(extractDriveFileId('')).toBeNull();
   });
 
-  it('throws DriveConflictError if remote headRevisionId changed before saving', async () => {
+  it('throws DriveConflictError if remote version changed before saving', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           id: 'file_1234567890',
           name: 'team.erd.json',
-          headRevisionId: 'rev_2',
+          version: '5',
           modifiedTime: '2026-12-16T01:00:00Z',
           lastModifyingUser: { displayName: '김개발' },
           capabilities: { canEdit: true },
@@ -47,14 +47,14 @@ describe('Serverless Google Drive Client & Sync', () => {
 
     await expect(
       saveDriveErdFile('fake_token', 'file_1234567890', SAMPLE_ORACLE_DOCUMENT, {
-        expectedRevisionId: 'rev_1',
+        expectedRevisionId: '4',
       })
     ).rejects.toThrow(DriveConflictError);
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('saves cleanly when expectedRevisionId matches remote headRevisionId', async () => {
+  it('saves cleanly when expectedRevisionId matches remote version (with cache: no-store)', async () => {
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(
@@ -62,7 +62,7 @@ describe('Serverless Google Drive Client & Sync', () => {
           JSON.stringify({
             id: 'file_1234567890',
             name: 'team.erd.json',
-            headRevisionId: 'rev_1',
+            version: '4',
             capabilities: { canEdit: true },
           }),
           { status: 200 }
@@ -73,7 +73,7 @@ describe('Serverless Google Drive Client & Sync', () => {
           JSON.stringify({
             id: 'file_1234567890',
             name: 'team.erd.json',
-            headRevisionId: 'rev_2',
+            version: '5',
             lastModifyingUser: { displayName: '나' },
             capabilities: { canEdit: true },
           }),
@@ -82,20 +82,21 @@ describe('Serverless Google Drive Client & Sync', () => {
       );
 
     const saved = await saveDriveErdFile('fake_token', 'file_1234567890', SAMPLE_ORACLE_DOCUMENT, {
-      expectedRevisionId: 'rev_1',
+      expectedRevisionId: '4',
     });
 
-    expect(saved.revisionId).toBe('rev_2');
+    expect(saved.revisionId).toBe('5');
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ cache: 'no-store' });
   });
 
-  it('DrivePoller detects remote revision update and permission demotion', async () => {
+  it('DrivePoller detects remote version update and permission demotion', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           id: 'file_1234567890',
           name: 'team.erd.json',
-          headRevisionId: 'rev_99',
+          version: '99',
           lastModifyingUser: { displayName: '박팀장' },
           capabilities: { canEdit: false },
         }),
@@ -109,7 +110,7 @@ describe('Serverless Google Drive Client & Sync', () => {
     const poller = new DrivePoller({
       accessToken: 'fake_token',
       fileId: 'file_1234567890',
-      getKnownRevisionId: () => 'rev_1',
+      getKnownRevisionId: () => '1',
       getKnownRole: () => 'editor',
       onRemoteUpdateDetected: onRemoteUpdate,
       onRoleChanged: onRoleChanged,
@@ -118,7 +119,7 @@ describe('Serverless Google Drive Client & Sync', () => {
     await poller.pollOnce();
     poller.stop();
 
-    expect(onRoleChanged).toHaveBeenCalledWith('viewer', expect.objectContaining({ revisionId: 'rev_99' }));
+    expect(onRoleChanged).toHaveBeenCalledWith('viewer', expect.objectContaining({ revisionId: '99' }));
     expect(onRemoteUpdate).toHaveBeenCalledWith(expect.objectContaining({ lastModifiedBy: '박팀장' }));
   });
 });

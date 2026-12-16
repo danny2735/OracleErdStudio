@@ -24,9 +24,10 @@ import {
 
 interface DriveModalProps {
   onClose: () => void;
+  onFileLoaded?: () => void;
 }
 
-export function DriveModal({ onClose }: DriveModalProps) {
+export function DriveModal({ onClose, onFileLoaded }: DriveModalProps) {
   const googleClientId = useErdStore((s) => s.googleClientId);
   const googleUser = useErdStore((s) => s.googleUser);
   const googleAccessToken = useErdStore((s) => s.googleAccessToken);
@@ -69,7 +70,11 @@ export function DriveModal({ onClose }: DriveModalProps) {
         setSavedGoogleClientId(clientIdInput);
         setGoogleClientId(clientIdInput.trim());
       }
-      await signInGoogle();
+      const { openedPendingFile } = await signInGoogle();
+      if (openedPendingFile) {
+        onFileLoaded?.();
+        onClose();
+      }
     } catch (err: any) {
       showToast('error', err?.message || 'Google 로그인 실패');
     } finally {
@@ -78,9 +83,13 @@ export function DriveModal({ onClose }: DriveModalProps) {
   };
 
   const handleCopyAppLink = async () => {
+    // Flush any pending unsaved edits to Drive BEFORE copying the share link
+    if (driveFileId && googleAccessToken && role === 'editor' && useErdStore.getState().hasUnsavedChanges) {
+      await saveCurrentToDrive({ silent: true });
+    }
     try {
       await navigator.clipboard.writeText(window.location.href);
-      showToast('success', '팀원 공유용 접속 링크가 클립보드에 복사되었습니다.');
+      showToast('success', '최신 내용이 반영된 팀원 공유 링크가 복사되었습니다.');
     } catch {
       showToast('info', window.location.href);
     }
@@ -251,10 +260,19 @@ export function DriveModal({ onClose }: DriveModalProps) {
                     />
                     <button
                       type="button"
-                      onClick={() => void createNewDriveFile(newFileName || undefined)}
-                      className="flex items-center gap-1 px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium shrink-0"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          await createNewDriveFile(newFileName || undefined);
+                          setNewFileName('');
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="flex items-center gap-1 px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium shrink-0 disabled:opacity-50"
                     >
-                      <FilePlus2 className="w-3.5 h-3.5" /> Drive에 저장
+                      <FilePlus2 className="w-3.5 h-3.5" /> {busy ? '저장중...' : 'Drive에 저장'}
                     </button>
                   </div>
 
@@ -268,11 +286,19 @@ export function DriveModal({ onClose }: DriveModalProps) {
                     />
                     <button
                       type="button"
-                      disabled={!linkOrIdInput.trim()}
+                      disabled={!linkOrIdInput.trim() || busy}
                       onClick={async () => {
-                        await openDriveFile(linkOrIdInput);
-                        setLinkOrIdInput('');
-                        onClose();
+                        setBusy(true);
+                        try {
+                          const ok = await openDriveFile(linkOrIdInput);
+                          if (ok) {
+                            setLinkOrIdInput('');
+                            onFileLoaded?.();
+                            onClose();
+                          }
+                        } finally {
+                          setBusy(false);
+                        }
                       }}
                       className="flex items-center gap-1 px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 font-medium shrink-0 disabled:opacity-40"
                     >
@@ -317,11 +343,20 @@ export function DriveModal({ onClose }: DriveModalProps) {
                           </div>
                           <button
                             type="button"
+                            disabled={busy}
                             onClick={async () => {
-                              await openDriveFile(f.id);
-                              onClose();
+                              setBusy(true);
+                              try {
+                                const ok = await openDriveFile(f.id);
+                                if (ok) {
+                                  onFileLoaded?.();
+                                  onClose();
+                                }
+                              } finally {
+                                setBusy(false);
+                              }
                             }}
-                            className="px-2.5 py-1 rounded bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/40 text-sky-200 font-medium shrink-0"
+                            className="px-2.5 py-1 rounded bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/40 text-sky-200 font-medium shrink-0 disabled:opacity-40"
                           >
                             열기
                           </button>

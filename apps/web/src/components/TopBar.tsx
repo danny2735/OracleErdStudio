@@ -113,12 +113,16 @@ export function TopBar({
   };
 
   const handleCopyShareLink = async () => {
+    // Ensure pending edits are saved to Drive before copying link
+    if (driveFileId && googleAccessToken && role === 'editor' && useErdStore.getState().hasUnsavedChanges) {
+      await saveCurrentToDrive({ silent: true });
+    }
     try {
       await navigator.clipboard.writeText(window.location.href);
       showToast(
         'success',
         driveFileId
-          ? 'Google Drive 공유 접속 링크가 클립보드에 복사되었습니다.'
+          ? '최신 내용이 저장된 Google Drive 공유 접속 링크가 복사되었습니다.'
           : '현재 페이지 링크가 복사되었습니다. 팀과 공유하려면 먼저 Google Drive에 저장하세요.'
       );
     } catch {

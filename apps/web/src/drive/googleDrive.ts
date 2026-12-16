@@ -60,10 +60,48 @@ const DRIVE_SCOPES = [
   'https://www.googleapis.com/auth/userinfo.email',
 ].join(' ');
 
+// Use `version` + `modifiedTime` consistently across POST, PATCH, and GET
+// (headRevisionId is often omitted on multipart POST / media PATCH responses)
 const FILE_META_FIELDS =
-  'id,name,modifiedTime,headRevisionId,version,lastModifyingUser(displayName,emailAddress),capabilities(canEdit),webViewLink';
+  'id,name,modifiedTime,version,lastModifyingUser(displayName,emailAddress),capabilities(canEdit),webViewLink';
 
 const STORAGE_CLIENT_ID_KEY = 'ora_erd_google_client_id';
+const SESSION_AUTH_KEY = 'ora_erd_google_session_v1';
+
+export interface CachedGoogleSession {
+  accessToken: string;
+  profile: GoogleUserProfile;
+  expiresAt: number;
+}
+
+export function getCachedGoogleSession(): CachedGoogleSession | null {
+  if (typeof sessionStorage === 'undefined') return null;
+  try {
+    const raw = sessionStorage.getItem(SESSION_AUTH_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedGoogleSession;
+    if (!parsed.accessToken || !parsed.expiresAt || Date.now() >= parsed.expiresAt) {
+      sessionStorage.removeItem(SESSION_AUTH_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedGoogleSession(session: CachedGoogleSession | null) {
+  if (typeof sessionStorage === 'undefined') return;
+  try {
+    if (!session) {
+      sessionStorage.removeItem(SESSION_AUTH_KEY);
+    } else {
+      sessionStorage.setItem(SESSION_AUTH_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function getBuiltInGoogleClientId(): string {
   return ((import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) || '').trim();
@@ -88,11 +126,9 @@ export function extractDriveFileId(rawInput: string): string | null {
   const trimmed = rawInput.trim();
   if (!trimmed) return null;
 
-  // Match /file/d/<ID> or /d/<ID>
   const dMatch = trimmed.match(/\/(?:file\/)?d\/([A-Za-z0-9_-]{10,})/);
   if (dMatch) return dMatch[1];
 
-  // Match ?fileId=<ID> or ?id=<ID>
   try {
     if (/^https?:\/\//i.test(trimmed)) {
       const url = new URL(trimmed);
@@ -104,7 +140,6 @@ export function extractDriveFileId(rawInput: string): string | null {
     return null;
   }
 
-  // Raw Drive file ID (alphanumeric, -, _, length >= 10)
   if (/^[A-Za-z0-9_-]{10,}$/.test(trimmed)) {
     return trimmed;
   }
@@ -113,7 +148,8 @@ export function extractDriveFileId(rawInput: string): string | null {
 }
 
 function parseMeta(raw: any): DriveFileMeta {
-  const revisionId = String(raw.headRevisionId || raw.version || raw.modifiedTime || '');
+  // Prefer `version` (always consistent across POST/PATCH/GET); fall back to modifiedTime or headRevisionId
+  const revisionId = String(raw.version || raw.modifiedTime || raw.headRevisionId || '');
   const lastModifiedBy =
     raw.lastModifyingUser?.displayName || raw.lastModifyingUser?.emailAddress || '';
   return {
@@ -149,6 +185,7 @@ function loadGoogleIdentityScript(): Promise<void> {
 export async function signInWithGoogle(clientId: string): Promise<{
   accessToken: string;
   profile: GoogleUserProfile;
+  expiresAt: number;
 }> {
   if (!clientId.trim()) {
     throw new Error(
@@ -160,23 +197,29 @@ export async function signInWithGoogle(clientId: string): Promise<{
     throw new Error('Google OAuth 라이브러리를 초기화할 수 없습니다.');
   }
 
-  const accessToken = await new Promise<string>((resolve, reject) => {
-    const tokenClient = window.google!.accounts!.oauth2!.initTokenClient({
-      client_id: clientId.trim(),
-      scope: DRIVE_SCOPES,
-      callback: (resp) => {
-        if (resp.error || !resp.access_token) {
-          reject(new Error(resp.error || 'Google 로그인에 실패했습니다.'));
-          return;
-        }
-        resolve(resp.access_token);
-      },
-    });
-    tokenClient.requestAccessToken({ prompt: '' });
-  });
+  const tokenResp = await new Promise<{ accessToken: string; expiresIn: number }>(
+    (resolve, reject) => {
+      const tokenClient = window.google!.accounts!.oauth2!.initTokenClient({
+        client_id: clientId.trim(),
+        scope: DRIVE_SCOPES,
+        callback: (resp) => {
+          if (resp.error || !resp.access_token) {
+            reject(new Error(resp.error || 'Google 로그인에 실패했습니다.'));
+            return;
+          }
+          resolve({
+            accessToken: resp.access_token,
+            expiresIn: Number(resp.expires_in || 3500),
+          });
+        },
+      });
+      tokenClient.requestAccessToken({ prompt: '' });
+    }
+  );
 
   const userResp = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-    headers: { Authorization: `Bearer ${accessToken}` },
+    headers: { Authorization: `Bearer ${tokenResp.accessToken}` },
+    cache: 'no-store',
   });
   let profile: GoogleUserProfile = { name: 'Google 사용자', email: '' };
   if (userResp.ok) {
@@ -188,7 +231,11 @@ export async function signInWithGoogle(clientId: string): Promise<{
     };
   }
 
-  return { accessToken, profile };
+  // Leave 2-minute safety margin before token expiry
+  const expiresAt = Date.now() + Math.max(60, tokenResp.expiresIn - 120) * 1000;
+  setCachedGoogleSession({ accessToken: tokenResp.accessToken, profile, expiresAt });
+
+  return { accessToken: tokenResp.accessToken, profile, expiresAt };
 }
 
 export async function listDriveErdFiles(accessToken: string): Promise<DriveFileSummary[]> {
@@ -198,9 +245,16 @@ export async function listDriveErdFiles(accessToken: string): Promise<DriveFileS
   const fields = encodeURIComponent(`files(${FILE_META_FIELDS})`);
   const resp = await fetch(
     `${DRIVE_API}/files?q=${q}&orderBy=modifiedTime desc&pageSize=30&supportsAllDrives=true&includeItemsFromAllDrives=true&fields=${fields}`,
-    { headers: { Authorization: `Bearer ${accessToken}` } }
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: 'no-store',
+    }
   );
   if (!resp.ok) {
+    if (resp.status === 401) {
+      setCachedGoogleSession(null);
+      throw new Error('Google 로그인 세션이 만료되었습니다. 다시 로그인해 주세요.');
+    }
     throw new Error(`Google Drive 파일 목록 조회 실패 (${resp.status})`);
   }
   const data = await resp.json();
@@ -214,10 +268,14 @@ export async function checkDriveFileMeta(
   const fields = encodeURIComponent(FILE_META_FIELDS);
   const resp = await fetch(
     `${DRIVE_API}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=${fields}`,
-    { headers: { Authorization: `Bearer ${accessToken}` } }
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: 'no-store',
+    }
   );
   if (!resp.ok) {
     if (resp.status === 401) {
+      setCachedGoogleSession(null);
       throw new Error('Google 로그인 세션이 만료되었습니다. 다시 로그인해 주세요.');
     }
     if (resp.status === 403 || resp.status === 404) {
@@ -236,12 +294,22 @@ export async function loadDriveErdFile(
   const meta = await checkDriveFileMeta(accessToken, fileId);
   const contentResp = await fetch(
     `${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,
-    { headers: { Authorization: `Bearer ${accessToken}` } }
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: 'no-store',
+    }
   );
   if (!contentResp.ok) {
+    if (contentResp.status === 401) {
+      setCachedGoogleSession(null);
+      throw new Error('Google 로그인 세션이 만료되었습니다. 다시 로그인해 주세요.');
+    }
     throw new Error(`파일 내용 다운로드 실패 (${contentResp.status})`);
   }
   const parsed = (await contentResp.json()) as ErdDocument;
+  if (!parsed || !Array.isArray(parsed.tables)) {
+    throw new Error('올바른 Oracle ERD Studio 파일(.erd.json) 형식이 아닙니다.');
+  }
 
   return {
     meta,
@@ -270,7 +338,7 @@ export async function createDriveErdFile(
     `${JSON.stringify(metadata)}\r\n` +
     `--${boundary}\r\n` +
     `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
-    `${JSON.stringify(doc, null, 2)}\r\n` +
+    `${JSON.stringify({ ...doc, updatedAt: new Date().toISOString() }, null, 2)}\r\n` +
     `--${boundary}--`;
 
   const fields = encodeURIComponent(FILE_META_FIELDS);
@@ -286,10 +354,21 @@ export async function createDriveErdFile(
     }
   );
   if (!resp.ok) {
+    if (resp.status === 401) {
+      setCachedGoogleSession(null);
+      throw new Error('Google 로그인 세션이 만료되었습니다. 다시 로그인해 주세요.');
+    }
     throw new Error(`Google Drive 파일 생성 실패 (${resp.status})`);
   }
   const raw = await resp.json();
-  return parseMeta({ ...raw, capabilities: raw.capabilities ?? { canEdit: true } });
+  const created = parseMeta({ ...raw, capabilities: raw.capabilities ?? { canEdit: true } });
+
+  // Fetch canonical GET metadata immediately so our baseline revisionId matches future checks
+  try {
+    return await checkDriveFileMeta(accessToken, created.id);
+  } catch {
+    return created;
+  }
 }
 
 export async function saveDriveErdFile(
@@ -298,7 +377,7 @@ export async function saveDriveErdFile(
   doc: ErdDocument,
   options: { expectedRevisionId?: string | null; force?: boolean } = {}
 ): Promise<DriveFileMeta> {
-  // Optimistic concurrency check: verify remote revision hasn't advanced before overwriting
+  // Optimistic concurrency check: verify remote version hasn't advanced before overwriting
   if (options.expectedRevisionId && !options.force) {
     const remoteMeta = await checkDriveFileMeta(accessToken, fileId);
     if (!remoteMeta.canEdit) {
@@ -326,10 +405,21 @@ export async function saveDriveErdFile(
       throw new Error('수정 권한이 없는 파일입니다 (열람 전용).');
     }
     if (resp.status === 401) {
+      setCachedGoogleSession(null);
       throw new Error('Google 로그인 세션이 만료되었습니다. 다시 로그인해 주세요.');
     }
     throw new Error(`Google Drive 저장 실패 (${resp.status})`);
   }
   const raw = await resp.json();
-  return parseMeta(raw);
+  const saved = parseMeta(raw);
+
+  // Ensure revisionId matches canonical GET metadata if PATCH omitted version
+  if (!raw.version) {
+    try {
+      return await checkDriveFileMeta(accessToken, fileId);
+    } catch {
+      return saved;
+    }
+  }
+  return saved;
 }

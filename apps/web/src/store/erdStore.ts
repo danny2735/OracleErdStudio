@@ -21,10 +21,12 @@ import {
   GoogleUserProfile,
   createDriveErdFile,
   extractDriveFileId,
+  getCachedGoogleSession,
   getSavedGoogleClientId,
   listDriveErdFiles,
   loadDriveErdFile,
   saveDriveErdFile,
+  setCachedGoogleSession,
   signInWithGoogle,
 } from '../drive/googleDrive';
 import { DrivePoller } from '../drive/driveSync';
@@ -145,11 +147,12 @@ interface ErdState {
   initLocalSync: () => () => void;
 
   // Google Drive actions
-  signInGoogle: () => Promise<void>;
+  restoreGoogleSession: () => Promise<boolean>;
+  signInGoogle: () => Promise<{ openedPendingFile: boolean }>;
   refreshDriveFiles: () => Promise<void>;
-  openDriveFile: (fileIdOrUrl: string) => Promise<void>;
-  createNewDriveFile: (fileName?: string) => Promise<void>;
-  saveCurrentToDrive: (options?: { silent?: boolean; force?: boolean }) => Promise<void>;
+  openDriveFile: (fileIdOrUrl: string) => Promise<boolean>;
+  createNewDriveFile: (fileName?: string) => Promise<boolean>;
+  saveCurrentToDrive: (options?: { silent?: boolean; force?: boolean }) => Promise<boolean>;
   syncFromDriveNow: (silent?: boolean) => Promise<void>;
   resolveConflictUseRemote: () => Promise<void>;
   resolveConflictOverwriteRemote: () => Promise<void>;
@@ -315,12 +318,13 @@ export const useErdStore = create<ErdState>((set, get) => {
       });
 
       if (isDriveLinked) {
-        // Schedule debounced auto-save to Google Drive (skip auto-save while unresolved conflict exists)
+        // Schedule debounced auto-save to Google Drive (1s debounce; skip while unresolved conflict exists)
         if (!state.driveConflict) {
           if (driveSaveTimer) window.clearTimeout(driveSaveTimer);
           driveSaveTimer = window.setTimeout(() => {
+            driveSaveTimer = null;
             void get().saveCurrentToDrive({ silent: true });
-          }, 2500);
+          }, 1000);
         }
       } else {
         // Persist local draft & broadcast to other local browser tabs (serverless!)
@@ -800,6 +804,11 @@ export const useErdStore = create<ErdState>((set, get) => {
         localChannel?.postMessage({ type: 'doc-update', doc: prev });
       } else {
         set({ hasUnsavedChanges: true, driveSyncStatus: 'dirty' });
+        if (driveSaveTimer) window.clearTimeout(driveSaveTimer);
+        driveSaveTimer = window.setTimeout(() => {
+          driveSaveTimer = null;
+          void get().saveCurrentToDrive({ silent: true });
+        }, 1000);
       }
     },
 
@@ -817,6 +826,11 @@ export const useErdStore = create<ErdState>((set, get) => {
         localChannel?.postMessage({ type: 'doc-update', doc: next });
       } else {
         set({ hasUnsavedChanges: true, driveSyncStatus: 'dirty' });
+        if (driveSaveTimer) window.clearTimeout(driveSaveTimer);
+        driveSaveTimer = window.setTimeout(() => {
+          driveSaveTimer = null;
+          void get().saveCurrentToDrive({ silent: true });
+        }, 1000);
       }
     },
 
@@ -848,6 +862,31 @@ export const useErdStore = create<ErdState>((set, get) => {
       };
     },
 
+    restoreGoogleSession: async () => {
+      const cached = getCachedGoogleSession();
+      if (!cached) return false;
+      set({
+        googleAccessToken: cached.accessToken,
+        googleUser: cached.profile,
+      });
+
+      const pendingFileId = get().driveFileId;
+      try {
+        await get().refreshDriveFiles();
+      } catch {
+        // Token may have been revoked; clear session silently
+        setCachedGoogleSession(null);
+        set({ googleAccessToken: null, googleUser: null });
+        return false;
+      }
+
+      if (pendingFileId) {
+        const opened = await get().openDriveFile(pendingFileId);
+        return opened;
+      }
+      return true;
+    },
+
     signInGoogle: async () => {
       const { googleClientId, showToast } = get();
       const { accessToken, profile } = await signInWithGoogle(googleClientId);
@@ -856,12 +895,20 @@ export const useErdStore = create<ErdState>((set, get) => {
         googleUser: profile,
       });
       showToast('success', `${profile.name}님으로 Google 로그인되었습니다.`);
-      await get().refreshDriveFiles();
+
+      // Refresh file list independently so a list error never blocks opening a shared ?fileId=...
+      try {
+        await get().refreshDriveFiles();
+      } catch (err: any) {
+        showToast('error', err?.message || 'Google Drive 파일 목록을 불러오지 못했습니다.');
+      }
 
       const pendingFileId = get().driveFileId;
       if (pendingFileId) {
-        await get().openDriveFile(pendingFileId);
+        const opened = await get().openDriveFile(pendingFileId);
+        return { openedPendingFile: opened };
       }
+      return { openedPendingFile: false };
     },
 
     refreshDriveFiles: async () => {
@@ -875,83 +922,105 @@ export const useErdStore = create<ErdState>((set, get) => {
       const token = get().googleAccessToken;
       if (!token) {
         get().showToast('error', '먼저 Google 계정으로 로그인해 주세요.');
-        return;
+        return false;
       }
       const parsedId = extractDriveFileId(fileIdOrUrl);
       if (!parsedId) {
         get().showToast('error', '올바른 Google Drive 링크 또는 File ID가 아닙니다.');
-        return;
+        return false;
       }
 
-      const loaded = await loadDriveErdFile(token, parsedId);
-      set({
-        doc: loaded.document,
-        driveFileId: loaded.meta.id,
-        driveFileName: loaded.meta.name,
-        driveWebViewLink: loaded.meta.webViewLink ?? null,
-        driveRevisionId: loaded.meta.revisionId,
-        driveLastModifiedBy: loaded.meta.lastModifiedBy,
-        driveSyncStatus: 'synced',
-        driveConflict: null,
-        hasUnsavedChanges: false,
-        role: loaded.role,
-        roleLockedByDrive: true,
-        selectedTableId: loaded.document.tables[0]?.id ?? null,
-        selectedRelationId: null,
-        past: [],
-        future: [],
-        lastSavedAt: new Date().toLocaleTimeString('ko-KR'),
-      });
+      try {
+        const loaded = await loadDriveErdFile(token, parsedId);
+        set({
+          doc: loaded.document,
+          driveFileId: loaded.meta.id,
+          driveFileName: loaded.meta.name,
+          driveWebViewLink: loaded.meta.webViewLink ?? null,
+          driveRevisionId: loaded.meta.revisionId,
+          driveLastModifiedBy: loaded.meta.lastModifiedBy,
+          driveSyncStatus: 'synced',
+          driveConflict: null,
+          hasUnsavedChanges: false,
+          role: loaded.role,
+          roleLockedByDrive: true,
+          selectedTableId: loaded.document.tables[0]?.id ?? null,
+          selectedRelationId: null,
+          past: [],
+          future: [],
+          lastSavedAt: new Date().toLocaleTimeString('ko-KR'),
+        });
 
-      const url = new URL(window.location.href);
-      url.searchParams.set('fileId', loaded.meta.id);
-      url.searchParams.delete('role');
-      window.history.replaceState({}, '', url.toString());
+        const url = new URL(window.location.href);
+        url.searchParams.set('fileId', loaded.meta.id);
+        url.searchParams.delete('role');
+        window.history.replaceState({}, '', url.toString());
 
-      startDrivePoller(token, loaded.meta.id);
-      get().showToast(
-        'success',
-        loaded.role === 'editor'
-          ? `Drive 파일(${loaded.meta.name})을 편집 권한으로 열었습니다.`
-          : `Drive 파일(${loaded.meta.name})을 열람 전용(Viewer) 권한으로 열었습니다.`
-      );
+        startDrivePoller(token, loaded.meta.id);
+        get().showToast(
+          'success',
+          loaded.role === 'editor'
+            ? `Drive 파일(${loaded.meta.name})을 편집 권한으로 열었습니다.`
+            : `Drive 파일(${loaded.meta.name})을 열람 전용(Viewer) 권한으로 열었습니다.`
+        );
+        return true;
+      } catch (err: any) {
+        get().showToast('error', err?.message || 'Google Drive 파일을 열지 못했습니다.');
+        return false;
+      }
     },
 
     createNewDriveFile: async (fileName) => {
       const token = get().googleAccessToken;
       if (!token) {
         get().showToast('error', '먼저 Google 계정으로 로그인해 주세요.');
-        return;
+        return false;
       }
-      const created = await createDriveErdFile(token, get().doc, fileName);
-      set({
-        driveFileId: created.id,
-        driveFileName: created.name,
-        driveWebViewLink: created.webViewLink ?? null,
-        driveRevisionId: created.revisionId,
-        driveLastModifiedBy: created.lastModifiedBy || get().googleUser?.name || '',
-        driveSyncStatus: 'synced',
-        driveConflict: null,
-        hasUnsavedChanges: false,
-        role: 'editor',
-        roleLockedByDrive: true,
-        lastSavedAt: new Date().toLocaleTimeString('ko-KR'),
-      });
+      set({ driveSyncStatus: 'saving' });
+      try {
+        const created = await createDriveErdFile(token, get().doc, fileName);
+        set({
+          driveFileId: created.id,
+          driveFileName: created.name,
+          driveWebViewLink: created.webViewLink ?? null,
+          driveRevisionId: created.revisionId,
+          driveLastModifiedBy: created.lastModifiedBy || get().googleUser?.name || '',
+          driveSyncStatus: 'synced',
+          driveConflict: null,
+          hasUnsavedChanges: false,
+          role: 'editor',
+          roleLockedByDrive: true,
+          lastSavedAt: new Date().toLocaleTimeString('ko-KR'),
+        });
 
-      const url = new URL(window.location.href);
-      url.searchParams.set('fileId', created.id);
-      url.searchParams.delete('role');
-      window.history.replaceState({}, '', url.toString());
+        const url = new URL(window.location.href);
+        url.searchParams.set('fileId', created.id);
+        url.searchParams.delete('role');
+        window.history.replaceState({}, '', url.toString());
 
-      startDrivePoller(token, created.id);
-      await get().refreshDriveFiles();
-      get().showToast('success', `Google Drive에 "${created.name}" 파일을 생성했습니다.`);
+        startDrivePoller(token, created.id);
+        try {
+          await get().refreshDriveFiles();
+        } catch {
+          // ignore list refresh error after successful creation
+        }
+        get().showToast('success', `Google Drive에 "${created.name}" 파일을 생성하고 저장했습니다.`);
+        return true;
+      } catch (err: any) {
+        set({ driveSyncStatus: 'error' });
+        get().showToast('error', err?.message || 'Google Drive 파일 생성에 실패했습니다.');
+        return false;
+      }
     },
 
     saveCurrentToDrive: async (options = {}) => {
       const { silent = false, force = false } = options;
+      if (driveSaveTimer) {
+        window.clearTimeout(driveSaveTimer);
+        driveSaveTimer = null;
+      }
       const { googleAccessToken, driveFileId, doc, role, driveRevisionId, showToast } = get();
-      if (!googleAccessToken || !driveFileId || role !== 'editor') return;
+      if (!googleAccessToken || !driveFileId || role !== 'editor') return false;
 
       set({ driveSyncStatus: 'saving' });
       try {
@@ -968,6 +1037,7 @@ export const useErdStore = create<ErdState>((set, get) => {
           lastSavedAt: new Date().toLocaleTimeString('ko-KR'),
         });
         if (!silent) showToast('success', 'Google Drive에 저장되었습니다.');
+        return true;
       } catch (err: any) {
         if (err instanceof DriveConflictError) {
           set({
@@ -979,10 +1049,11 @@ export const useErdStore = create<ErdState>((set, get) => {
             },
           });
           showToast('error', err.message);
-          return;
+          return false;
         }
         set({ driveSyncStatus: 'error' });
         showToast('error', err?.message || 'Google Drive 저장 중 오류가 발생했습니다.');
+        return false;
       }
     },
 
