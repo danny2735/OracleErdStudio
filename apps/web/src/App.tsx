@@ -32,6 +32,7 @@ export default function App() {
   const toast = useErdStore((s) => s.toast);
   const clearToast = useErdStore((s) => s.clearToast);
   const driveFileId = useErdStore((s) => s.driveFileId);
+  const driveLaunchAction = useErdStore((s) => s.driveLaunchAction);
   const googleAccessToken = useErdStore((s) => s.googleAccessToken);
   const driveConflict = useErdStore((s) => s.driveConflict);
   const initLocalSync = useErdStore((s) => s.initLocalSync);
@@ -73,7 +74,7 @@ export default function App() {
     const cleanup = initLocalSync();
     void (async () => {
       const restored = await restoreGoogleSession();
-      if (driveFileId) {
+      if (driveFileId || driveLaunchAction === 'create') {
         if (restored) {
           window.setTimeout(() => canvasRef.current?.fitView(), 150);
         } else {
@@ -254,18 +255,20 @@ export default function App() {
           />
         )}
 
-        {/* Shared Drive Link Guard: avoid confusing default template before user logs in */}
-        {driveFileId && !googleAccessToken && !driveModalOpen && (
+        {/* Drive Launch Guard: avoid confusing default template before user logs in */}
+        {(driveFileId || driveLaunchAction === 'create') && !googleAccessToken && !driveModalOpen && (
           <div className="fixed inset-0 top-13 z-30 bg-slate-950/90 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center gap-3">
             <p className="text-sm font-semibold text-slate-100">
-              공유된 Google Drive ERD 파일을 불러오려면 Google 로그인이 필요합니다.
+              {driveLaunchAction === 'create'
+                ? '선택한 Google Drive 폴더에 새 ERD 파일을 생성하려면 Google 로그인이 필요합니다.'
+                : 'Google Drive ERD 파일을 불러오려면 Google 로그인이 필요합니다.'}
             </p>
             <button
               type="button"
               onClick={() => setDriveModalOpen(true)}
               className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold shadow"
             >
-              Google 계정으로 로그인하여 파일 열기
+              Google 계정으로 로그인
             </button>
           </div>
         )}

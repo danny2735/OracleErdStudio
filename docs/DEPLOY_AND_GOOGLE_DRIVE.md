@@ -51,5 +51,37 @@ Oracle ERD Studio는 **백엔드 서버가 전혀 없는 100% 정적 웹 앱**�
    - 열람만 허용할 사람: **뷰어 (Viewer)**
 4. **[팀 접속 링크 복사]** 버튼으로 `?fileId=<DRIVE_FILE_ID>` 링크를 팀원에게 전달합니다.
 5. 팀원이 링크에 접속해 Google 로그인을 하면:
-   - **편집자**: 수정·자동 저장·5초 자동 변경 감지(동시 수정 시 덮어쓰기 방지 충돌 배너 표시)
-   - **뷰어**: 자동으로 **열람 전용(Viewer)** 모드로 열리며, 5초마다 최신 내용이 자동 반영되고 수정은 UI와 Google Drive API 양쪽에서 차단됩니다.
+   - **편집자**: 수정·자동 저장·3초 자동 3-Way 병합 동기화
+   - **뷰어**: 자동으로 **열람 전용(Viewer)** 모드로 열리며, 3초마다 최신 내용이 자동 반영되고 수정은 UI와 Google Drive API 양쪽에서 차단됩니다.
+
+---
+
+## 4단계. Google Drive "연결된 앱 (더블클릭 / 새로 만들기)" 설정 (draw.io 방식)
+
+이 설정을 완료하면 팀원에게 `?fileId=...` 링크를 따로 복사해 주지 않아도, **Google Drive에서 `.erd.json` 파일을 더블클릭**하거나 **우클릭 → 연결 앱 → Oracle ERD Studio**로 바로 열 수 있습니다.
+
+### 4-1. `drive.install` 권한 범위 추가
+1. [Google 인증 플랫폼 → 데이터 액세스(Scopes)](https://console.cloud.google.com/auth/scopes) 이동
+2. **[범위 추가 또는 삭제]** 클릭 → `drive.install` 검색 → **`https://www.googleapis.com/auth/drive.install`** 체크 → **[업데이트]** → **[저장]**
+   *(이 범위가 있어야 사용자가 웹 앱에 로그인할 때 본인의 Google Drive "연결 앱" 목록에 Oracle ERD Studio가 자동 등록됩니다.)*
+
+### 4-2. Google Drive API → Drive UI 통합(Drive UI Integration) 구성
+1. Google Cloud Console에서 **API 및 서비스 → 사용 설정된 API 및 서비스 → Google Drive API** 클릭
+2. 상단 탭에서 **Drive UI 통합 (Drive UI Integration)** 선택 후 아래 값 입력:
+   - **애플리케이션 이름**: `Oracle ERD Studio`
+   - **간단한 설명**: `Oracle SQL DDL & Collaborative ERD Modeler`
+   - **애플리케이션 아이콘**: 프로젝트의 `docs/drive-ui-icons/` 폴더에 생성된 `icon-128.png`, `icon-64.png`, `icon-32.png`, `icon-16.png` 업로드
+   - **열기 URL (Open URL)**: `https://danny2735.github.io/OracleErdStudio/`
+   - **기본 MIME 유형**: `application/json`
+   - **기본 파일 확장자**: `erd.json`
+   - **새로 만들기(Creating files) 체크**: ✅ 체크
+   - **새로 만들기 URL (New URL)**: `https://danny2735.github.io/OracleErdStudio/`
+   - **새 문서 설명**: `Oracle ERD 모델 (.erd.json)`
+3. 하단 **[제출(Submit)]** 클릭!
+
+### 4-3. 사용 방법
+1. 사용자가 `https://danny2735.github.io/OracleErdStudio/`에 접속해 **[Google 계정으로 로그인]**을 1회 진행하면 Google Drive의 연결된 앱으로 등록됩니다. *(기존 로그인 세션이 있었다면 로그아웃/시크릿 창 또는 새로고침 후 재로그인으로 `drive.install` 권한을 한 번 승인해 주세요.)*
+2. 이후 **Google Drive**에서:
+   - 기존 `.erd.json` 파일 **더블클릭** 또는 **우클릭 → 연결 앱 → Oracle ERD Studio** → 자동으로 해당 파일 열림!
+   - 폴더 안에서 **[+ 신규 → 더보기 → Oracle ERD Studio]** → 해당 폴더 안에 새 `.erd.json` 파일 자동 생성!
+

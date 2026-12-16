@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   DriveConflictError,
+  createDriveErdFile,
   extractDriveFileId,
+  parseDriveLaunchParams,
   saveDriveErdFile,
   toDriveFileName,
 } from './googleDrive';
@@ -131,5 +133,63 @@ describe('Serverless Google Drive Client & Sync', () => {
 
     expect(onRoleChanged).toHaveBeenCalledWith('viewer', expect.objectContaining({ revisionId: '99' }));
     expect(onRemoteUpdate).toHaveBeenCalledWith(expect.objectContaining({ lastModifiedBy: '박팀장' }));
+  });
+
+  it('parses Google Drive UI Integration ?state= params for Open With and Create New', () => {
+    const openState = encodeURIComponent(
+      JSON.stringify({ ids: ['1DriveOpenFileId999'], action: 'open', userId: 'u1' })
+    );
+    expect(parseDriveLaunchParams(`?state=${openState}`)).toEqual({
+      action: 'open',
+      fileId: '1DriveOpenFileId999',
+      folderId: null,
+      userId: 'u1',
+    });
+
+    const createState = encodeURIComponent(
+      JSON.stringify({ folderId: '0BFolderId12345', action: 'create', userId: 'u2' })
+    );
+    expect(parseDriveLaunchParams(`?state=${createState}`)).toEqual({
+      action: 'create',
+      fileId: null,
+      folderId: '0BFolderId12345',
+      userId: 'u2',
+    });
+
+    expect(parseDriveLaunchParams('?fileId=1DirectLinkId123')).toEqual({
+      action: 'open',
+      fileId: '1DirectLinkId123',
+      folderId: null,
+    });
+  });
+
+  it('includes parents:[folderId] when creating a file from Drive New menu', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: 'new_file_1234567890',
+            name: '새 모델.erd.json',
+            version: '1',
+            capabilities: { canEdit: true },
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: 'new_file_1234567890',
+            name: '새 모델.erd.json',
+            version: '1',
+            capabilities: { canEdit: true },
+          }),
+          { status: 200 }
+        )
+      );
+
+    await createDriveErdFile('fake_token', SAMPLE_ORACLE_DOCUMENT, '새 모델', '0BFolderId12345');
+    expect(String(fetchMock.mock.calls[0][1]?.body)).toContain('"parents":["0BFolderId12345"]');
   });
 });

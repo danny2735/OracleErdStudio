@@ -56,6 +56,7 @@ const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
 const DRIVE_SCOPES = [
   'https://www.googleapis.com/auth/drive',
+  'https://www.googleapis.com/auth/drive.install',
   'https://www.googleapis.com/auth/userinfo.profile',
   'https://www.googleapis.com/auth/userinfo.email',
 ].join(' ');
@@ -116,6 +117,66 @@ export function getSavedGoogleClientId(): string {
 export function setSavedGoogleClientId(clientId: string) {
   if (typeof localStorage === 'undefined') return;
   localStorage.setItem(STORAGE_CLIENT_ID_KEY, clientId.trim());
+}
+
+export interface DriveLaunchState {
+  action: 'open' | 'create' | null;
+  fileId: string | null;
+  folderId: string | null;
+  userId?: string;
+}
+
+/**
+ * Parses URL query parameters from either:
+ * - Direct app share links: ?fileId=<ID>
+ * - Google Drive UI Integration "Open With": ?state={"ids":["<ID>"],"action":"open"}
+ * - Google Drive UI Integration "New -> More": ?state={"folderId":"<FOLDER_ID>","action":"create"}
+ */
+export function parseDriveLaunchParams(search: string): DriveLaunchState {
+  const params = new URLSearchParams(search);
+  const directFileId = params.get('fileId');
+  const rawState = params.get('state');
+
+  if (rawState) {
+    try {
+      const parsed = JSON.parse(rawState) as {
+        action?: string;
+        ids?: string[];
+        exportIds?: string[];
+        folderId?: string;
+        userId?: string;
+      };
+      if (parsed.action === 'create') {
+        return {
+          action: 'create',
+          fileId: null,
+          folderId: parsed.folderId || null,
+          userId: parsed.userId,
+        };
+      }
+      const id = parsed.ids?.[0] || parsed.exportIds?.[0] || directFileId || null;
+      if (id) {
+        return {
+          action: 'open',
+          fileId: id,
+          folderId: null,
+          userId: parsed.userId,
+        };
+      }
+    } catch {
+      // ignore malformed state JSON
+    }
+  }
+
+  if (directFileId) {
+    return {
+      action: 'open',
+      fileId: directFileId,
+      folderId: null,
+    };
+  }
+
+  return { action: null, fileId: null, folderId: null };
 }
 
 /**
@@ -326,14 +387,18 @@ export function toDriveFileName(rawName: string): string {
 export async function createDriveErdFile(
   accessToken: string,
   doc: ErdDocument,
-  fileName?: string
+  fileName?: string,
+  folderId?: string | null
 ): Promise<DriveFileMeta> {
   const safeName = toDriveFileName(fileName || doc.name || 'oracle_model');
 
-  const metadata = {
+  const metadata: { name: string; mimeType: string; parents?: string[] } = {
     name: safeName,
     mimeType: 'application/json',
   };
+  if (folderId) {
+    metadata.parents = [folderId];
+  }
 
   const boundary = 'ora_erd_boundary_' + Date.now();
   const body =

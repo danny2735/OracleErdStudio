@@ -25,6 +25,7 @@ import {
   getSavedGoogleClientId,
   listDriveErdFiles,
   loadDriveErdFile,
+  parseDriveLaunchParams,
   saveDriveErdFile,
   setCachedGoogleSession,
   signInWithGoogle,
@@ -74,6 +75,8 @@ interface ErdState {
   googleUser: GoogleUserProfile | null;
   driveFiles: DriveFileSummary[];
   driveFileId: string | null;
+  driveCreateFolderId: string | null;
+  driveLaunchAction: 'open' | 'create' | null;
   driveFileName: string | null;
   driveWebViewLink: string | null;
   driveRevisionId: string | null;
@@ -153,7 +156,7 @@ interface ErdState {
   signInGoogle: () => Promise<{ openedPendingFile: boolean }>;
   refreshDriveFiles: () => Promise<void>;
   openDriveFile: (fileIdOrUrl: string) => Promise<boolean>;
-  createNewDriveFile: (fileName?: string) => Promise<boolean>;
+  createNewDriveFile: (fileName?: string, folderId?: string | null) => Promise<boolean>;
   saveCurrentToDrive: (options?: { silent?: boolean; force?: boolean }) => Promise<boolean>;
   syncFromDriveNow: (silent?: boolean) => Promise<void>;
   resolveConflictUseRemote: () => Promise<void>;
@@ -175,13 +178,61 @@ function cloneDoc(doc: ErdDocument): ErdDocument {
 
 function getInitialUrlParams() {
   if (typeof window === 'undefined') {
-    return { role: 'editor' as UserRole, fileId: null as string | null };
+    return {
+      role: 'editor' as UserRole,
+      fileId: null as string | null,
+      launchAction: null as 'open' | 'create' | null,
+      createFolderId: null as string | null,
+    };
   }
   const params = new URLSearchParams(window.location.search);
-  const fileId = params.get('fileId');
   const roleParam = params.get('role');
   const role: UserRole = roleParam === 'viewer' ? 'viewer' : 'editor';
-  return { role, fileId };
+  const launch = parseDriveLaunchParams(window.location.search);
+  return {
+    role,
+    fileId: launch.fileId,
+    launchAction: launch.action,
+    createFolderId: launch.folderId,
+  };
+}
+
+function createFreshBlankDoc(): ErdDocument {
+  return {
+    version: '1.0',
+    id: createId('doc'),
+    name: '새 Oracle ERD',
+    schema: '',
+    updatedAt: new Date().toISOString(),
+    tables: [
+      {
+        id: createId('tbl'),
+        name: 'TB_NEW_1',
+        logicalName: '새 테이블',
+        comment: '',
+        color: TABLE_COLORS[0].value,
+        x: 120,
+        y: 120,
+        columns: [
+          {
+            id: createId('col'),
+            name: 'ID',
+            logicalName: '식별자',
+            type: 'NUMBER(19)',
+            pk: true,
+            fk: false,
+            notNull: true,
+            unique: false,
+            autoIncrement: true,
+            defaultValue: '',
+            comment: '기본키',
+          },
+        ],
+        indexes: [],
+      },
+    ],
+    relations: [],
+  };
 }
 
 function loadInitialLocalDoc(): ErdDocument {
@@ -208,7 +259,12 @@ function persistLocalDraft(doc: ErdDocument) {
 }
 
 const initParams = getInitialUrlParams();
-const initialDoc = initParams.fileId ? cloneDoc(SAMPLE_ORACLE_DOCUMENT) : loadInitialLocalDoc();
+const initialDoc =
+  initParams.launchAction === 'create'
+    ? createFreshBlankDoc()
+    : initParams.fileId
+      ? cloneDoc(SAMPLE_ORACLE_DOCUMENT)
+      : loadInitialLocalDoc();
 
 function stopDrivePoller() {
   drivePoller?.stop();
@@ -263,6 +319,8 @@ export const useErdStore = create<ErdState>((set, get) => {
     googleUser: null,
     driveFiles: [],
     driveFileId: initParams.fileId,
+    driveCreateFolderId: initParams.createFolderId,
+    driveLaunchAction: initParams.launchAction,
     driveFileName: null,
     driveWebViewLink: null,
     driveRevisionId: null,
@@ -860,15 +918,20 @@ export const useErdStore = create<ErdState>((set, get) => {
       });
 
       const pendingFileId = get().driveFileId;
+      const pendingAction = get().driveLaunchAction;
+      const pendingFolderId = get().driveCreateFolderId;
       try {
         await get().refreshDriveFiles();
       } catch {
-        // Token may have been revoked; clear session silently
         setCachedGoogleSession(null);
         set({ googleAccessToken: null, googleUser: null });
         return false;
       }
 
+      if (pendingAction === 'create') {
+        const created = await get().createNewDriveFile(get().doc.name, pendingFolderId);
+        return created;
+      }
       if (pendingFileId) {
         const opened = await get().openDriveFile(pendingFileId);
         return opened;
@@ -885,11 +948,17 @@ export const useErdStore = create<ErdState>((set, get) => {
       });
       showToast('success', `${profile.name}님으로 Google 로그인되었습니다.`);
 
-      // Refresh file list independently so a list error never blocks opening a shared ?fileId=...
       try {
         await get().refreshDriveFiles();
       } catch (err: any) {
         showToast('error', err?.message || 'Google Drive 파일 목록을 불러오지 못했습니다.');
+      }
+
+      const pendingAction = get().driveLaunchAction;
+      const pendingFolderId = get().driveCreateFolderId;
+      if (pendingAction === 'create') {
+        const created = await get().createNewDriveFile(get().doc.name, pendingFolderId);
+        return { openedPendingFile: created };
       }
 
       const pendingFileId = get().driveFileId;
@@ -943,8 +1012,10 @@ export const useErdStore = create<ErdState>((set, get) => {
 
         const url = new URL(window.location.href);
         url.searchParams.set('fileId', loaded.meta.id);
+        url.searchParams.delete('state');
         url.searchParams.delete('role');
         window.history.replaceState({}, '', url.toString());
+        set({ driveLaunchAction: null, driveCreateFolderId: null });
 
         startDrivePoller(token, loaded.meta.id);
         get().showToast(
@@ -960,7 +1031,7 @@ export const useErdStore = create<ErdState>((set, get) => {
       }
     },
 
-    createNewDriveFile: async (fileName) => {
+    createNewDriveFile: async (fileName, folderId) => {
       const token = get().googleAccessToken;
       if (!token) {
         get().showToast('error', '먼저 Google 계정으로 로그인해 주세요.');
@@ -969,7 +1040,8 @@ export const useErdStore = create<ErdState>((set, get) => {
       set({ driveSyncStatus: 'saving' });
       try {
         const currentDocSnapshot = cloneDoc(get().doc);
-        const created = await createDriveErdFile(token, currentDocSnapshot, fileName);
+        const targetFolderId = folderId ?? get().driveCreateFolderId;
+        const created = await createDriveErdFile(token, currentDocSnapshot, fileName, targetFolderId);
         set({
           driveFileId: created.id,
           driveFileName: created.name,
@@ -979,6 +1051,8 @@ export const useErdStore = create<ErdState>((set, get) => {
           driveLastModifiedBy: created.lastModifiedBy || get().googleUser?.name || '',
           driveSyncStatus: 'synced',
           driveConflict: null,
+          driveLaunchAction: null,
+          driveCreateFolderId: null,
           hasUnsavedChanges: false,
           role: 'editor',
           roleLockedByDrive: true,
@@ -987,6 +1061,7 @@ export const useErdStore = create<ErdState>((set, get) => {
 
         const url = new URL(window.location.href);
         url.searchParams.set('fileId', created.id);
+        url.searchParams.delete('state');
         url.searchParams.delete('role');
         window.history.replaceState({}, '', url.toString());
 
