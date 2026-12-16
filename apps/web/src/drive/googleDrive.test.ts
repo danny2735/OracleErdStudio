@@ -3,8 +3,11 @@ import {
   DriveConflictError,
   createDriveErdFile,
   extractDriveFileId,
+  getCachedGoogleSession,
+  getLastGoogleEmail,
   parseDriveLaunchParams,
   saveDriveErdFile,
+  setCachedGoogleSession,
   toDriveFileName,
 } from './googleDrive';
 import { DrivePoller } from './driveSync';
@@ -191,5 +194,36 @@ describe('Serverless Google Drive Client & Sync', () => {
 
     await createDriveErdFile('fake_token', SAMPLE_ORACLE_DOCUMENT, '새 모델', '0BFolderId12345');
     expect(String(fetchMock.mock.calls[0][1]?.body)).toContain('"parents":["0BFolderId12345"]');
+  });
+
+  it('caches and expires cross-tab Google session in localStorage while preserving email hint', () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    });
+
+    setCachedGoogleSession({
+      accessToken: 'tok_abc',
+      profile: { name: 'Danny', email: 'Danny2735@gmail.com' },
+      expiresAt: Date.now() + 60_000,
+    });
+    expect(getCachedGoogleSession()?.accessToken).toBe('tok_abc');
+    expect(getLastGoogleEmail()).toBe('Danny2735@gmail.com');
+
+    // Expired token is evicted, but email hint remains for silent refresh
+    setCachedGoogleSession({
+      accessToken: 'tok_expired',
+      profile: { name: 'Danny', email: 'Danny2735@gmail.com' },
+      expiresAt: Date.now() - 1000,
+    });
+    expect(getCachedGoogleSession()).toBeNull();
+    expect(getLastGoogleEmail()).toBe('Danny2735@gmail.com');
+
+    // Explicit sign-out clears hint too
+    setCachedGoogleSession(null, true);
+    expect(getLastGoogleEmail()).toBe('');
+    vi.unstubAllGlobals();
   });
 });

@@ -29,6 +29,7 @@ import {
   saveDriveErdFile,
   setCachedGoogleSession,
   signInWithGoogle,
+  trySilentSignInWithGoogle,
 } from '../drive/googleDrive';
 import { DrivePoller } from '../drive/driveSync';
 import { mergeErdDocuments } from '../drive/mergeErd';
@@ -155,6 +156,7 @@ interface ErdState {
   // Google Drive actions
   restoreGoogleSession: () => Promise<boolean>;
   signInGoogle: () => Promise<{ openedPendingFile: boolean }>;
+  signOutGoogle: () => void;
   refreshDriveFiles: () => Promise<void>;
   openDriveFile: (fileIdOrUrl: string) => Promise<boolean>;
   createNewDriveFile: (fileName?: string, folderId?: string | null) => Promise<boolean>;
@@ -927,33 +929,81 @@ export const useErdStore = create<ErdState>((set, get) => {
     },
 
     restoreGoogleSession: async () => {
-      const cached = getCachedGoogleSession();
-      if (!cached) return false;
-      set({
-        googleAccessToken: cached.accessToken,
-        googleUser: cached.profile,
-      });
-
+      let session = getCachedGoogleSession();
       const pendingFileId = get().driveFileId;
       const pendingAction = get().driveLaunchAction;
       const pendingFolderId = get().driveCreateFolderId;
-      try {
-        await get().refreshDriveFiles();
-      } catch {
-        setCachedGoogleSession(null);
-        set({ googleAccessToken: null, googleUser: null });
-        return false;
+
+      // If cross-tab cached token exists, verify it works; if expired/revoked, attempt silent refresh
+      const activateSession = async (
+        candidate: { accessToken: string; profile: GoogleUserProfile }
+      ): Promise<boolean> => {
+        set({
+          googleAccessToken: candidate.accessToken,
+          googleUser: candidate.profile,
+        });
+        try {
+          await get().refreshDriveFiles();
+          return true;
+        } catch {
+          setCachedGoogleSession(null);
+          set({ googleAccessToken: null, googleUser: null });
+          return false;
+        }
+      };
+
+      let valid = false;
+      if (session) {
+        valid = await activateSession(session);
       }
 
+      if (!valid) {
+        const silent = await trySilentSignInWithGoogle(get().googleClientId);
+        if (silent) {
+          valid = await activateSession(silent);
+        }
+      }
+
+      if (!valid) return false;
+
       if (pendingAction === 'create') {
-        const created = await get().createNewDriveFile(get().doc.name, pendingFolderId);
-        return created;
+        return await get().createNewDriveFile(get().doc.name, pendingFolderId);
       }
       if (pendingFileId) {
-        const opened = await get().openDriveFile(pendingFileId);
-        return opened;
+        return await get().openDriveFile(pendingFileId);
       }
       return true;
+    },
+
+    signOutGoogle: () => {
+      stopDrivePoller();
+      if (driveSaveTimer) {
+        window.clearTimeout(driveSaveTimer);
+        driveSaveTimer = null;
+      }
+      setCachedGoogleSession(null, true);
+      set({
+        googleAccessToken: null,
+        googleUser: null,
+        driveFiles: [],
+        driveFileId: null,
+        driveFileName: null,
+        driveWebViewLink: null,
+        driveRevisionId: null,
+        driveBaseDoc: null,
+        driveLastModifiedBy: '',
+        driveSyncStatus: 'local',
+        driveConflict: null,
+        hasUnsavedChanges: false,
+        roleLockedByDrive: false,
+      });
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('fileId');
+        url.searchParams.delete('state');
+        window.history.replaceState({}, '', url.toString());
+      }
+      get().showToast('info', 'Google 계정에서 로그아웃했습니다.');
     },
 
     signInGoogle: async () => {

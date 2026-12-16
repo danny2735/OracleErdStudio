@@ -10,6 +10,7 @@ import {
   FilePlus2,
   FolderOpen,
   LogIn,
+  LogOut,
   RefreshCw,
   Save,
   Settings,
@@ -42,6 +43,7 @@ export function DriveModal({ onClose, onFileLoaded }: DriveModalProps) {
 
   const setGoogleClientId = useErdStore((s) => s.setGoogleClientId);
   const signInGoogle = useErdStore((s) => s.signInGoogle);
+  const signOutGoogle = useErdStore((s) => s.signOutGoogle);
   const refreshDriveFiles = useErdStore((s) => s.refreshDriveFiles);
   const openDriveFile = useErdStore((s) => s.openDriveFile);
   const createNewDriveFile = useErdStore((s) => s.createNewDriveFile);
@@ -150,6 +152,14 @@ export function DriveModal({ onClose, onFileLoaded }: DriveModalProps) {
                     title="파일 목록 새로고침"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={signOutGoogle}
+                    className="p-1.5 rounded bg-slate-800 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300"
+                    title="Google 로그아웃 (계정 전환)"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
                   </button>
                 </div>
               ) : (

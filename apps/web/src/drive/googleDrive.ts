@@ -44,8 +44,10 @@ declare global {
           initTokenClient: (config: {
             client_id: string;
             scope: string;
+            hint?: string;
             callback: (resp: { access_token?: string; error?: string; expires_in?: number }) => void;
-          }) => { requestAccessToken: (opts?: { prompt?: string }) => void };
+            error_callback?: (err: { type?: string; message?: string }) => void;
+          }) => { requestAccessToken: (opts?: { prompt?: string; hint?: string }) => void };
         };
       };
     };
@@ -68,6 +70,7 @@ const FILE_META_FIELDS =
 
 const STORAGE_CLIENT_ID_KEY = 'ora_erd_google_client_id';
 const SESSION_AUTH_KEY = 'ora_erd_google_session_v1';
+const LAST_EMAIL_KEY = 'ora_erd_google_last_email_v1';
 
 export interface CachedGoogleSession {
   accessToken: string;
@@ -75,14 +78,19 @@ export interface CachedGoogleSession {
   expiresAt: number;
 }
 
+export function getLastGoogleEmail(): string {
+  if (typeof localStorage === 'undefined') return '';
+  return (localStorage.getItem(LAST_EMAIL_KEY) || '').trim();
+}
+
 export function getCachedGoogleSession(): CachedGoogleSession | null {
-  if (typeof sessionStorage === 'undefined') return null;
+  if (typeof localStorage === 'undefined') return null;
   try {
-    const raw = sessionStorage.getItem(SESSION_AUTH_KEY);
+    const raw = localStorage.getItem(SESSION_AUTH_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CachedGoogleSession;
     if (!parsed.accessToken || !parsed.expiresAt || Date.now() >= parsed.expiresAt) {
-      sessionStorage.removeItem(SESSION_AUTH_KEY);
+      localStorage.removeItem(SESSION_AUTH_KEY);
       return null;
     }
     return parsed;
@@ -91,13 +99,17 @@ export function getCachedGoogleSession(): CachedGoogleSession | null {
   }
 }
 
-export function setCachedGoogleSession(session: CachedGoogleSession | null) {
-  if (typeof sessionStorage === 'undefined') return;
+export function setCachedGoogleSession(session: CachedGoogleSession | null, clearHint = false) {
+  if (typeof localStorage === 'undefined') return;
   try {
     if (!session) {
-      sessionStorage.removeItem(SESSION_AUTH_KEY);
+      localStorage.removeItem(SESSION_AUTH_KEY);
+      if (clearHint) localStorage.removeItem(LAST_EMAIL_KEY);
     } else {
-      sessionStorage.setItem(SESSION_AUTH_KEY, JSON.stringify(session));
+      localStorage.setItem(SESSION_AUTH_KEY, JSON.stringify(session));
+      if (session.profile?.email) {
+        localStorage.setItem(LAST_EMAIL_KEY, session.profile.email);
+      }
     }
   } catch {
     // ignore storage errors
@@ -244,6 +256,22 @@ function loadGoogleIdentityScript(): Promise<void> {
   return gisScriptPromise;
 }
 
+async function fetchGoogleUserProfile(accessToken: string): Promise<GoogleUserProfile> {
+  const userResp = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: 'no-store',
+  });
+  if (userResp.ok) {
+    const data = await userResp.json();
+    return {
+      name: data.name || data.email || 'Google 사용자',
+      email: data.email || '',
+      picture: data.picture,
+    };
+  }
+  return { name: 'Google 사용자', email: '' };
+}
+
 export async function signInWithGoogle(clientId: string): Promise<{
   accessToken: string;
   profile: GoogleUserProfile;
@@ -259,11 +287,13 @@ export async function signInWithGoogle(clientId: string): Promise<{
     throw new Error('Google OAuth 라이브러리를 초기화할 수 없습니다.');
   }
 
+  const hint = getLastGoogleEmail() || undefined;
   const tokenResp = await new Promise<{ accessToken: string; expiresIn: number }>(
     (resolve, reject) => {
       const tokenClient = window.google!.accounts!.oauth2!.initTokenClient({
         client_id: clientId.trim(),
         scope: DRIVE_SCOPES,
+        hint,
         callback: (resp) => {
           if (resp.error || !resp.access_token) {
             reject(new Error(resp.error || 'Google 로그인에 실패했습니다.'));
@@ -274,30 +304,83 @@ export async function signInWithGoogle(clientId: string): Promise<{
             expiresIn: Number(resp.expires_in || 3500),
           });
         },
+        error_callback: (err) => {
+          reject(new Error(err?.message || 'Google 로그인 창이 닫혔습니다.'));
+        },
       });
-      tokenClient.requestAccessToken({ prompt: '' });
+      tokenClient.requestAccessToken({ prompt: '', hint });
     }
   );
 
-  const userResp = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-    headers: { Authorization: `Bearer ${tokenResp.accessToken}` },
-    cache: 'no-store',
-  });
-  let profile: GoogleUserProfile = { name: 'Google 사용자', email: '' };
-  if (userResp.ok) {
-    const data = await userResp.json();
-    profile = {
-      name: data.name || data.email || 'Google 사용자',
-      email: data.email || '',
-      picture: data.picture,
-    };
-  }
+  const profile = await fetchGoogleUserProfile(tokenResp.accessToken);
 
   // Leave 2-minute safety margin before token expiry
   const expiresAt = Date.now() + Math.max(60, tokenResp.expiresIn - 120) * 1000;
   setCachedGoogleSession({ accessToken: tokenResp.accessToken, profile, expiresAt });
 
   return { accessToken: tokenResp.accessToken, profile, expiresAt };
+}
+
+/**
+ * Attempts a silent, zero-click token refresh using `prompt: 'none'` and the last signed-in email hint.
+ * Returns null gracefully if silent auth is unavailable or blocked by the browser.
+ */
+export async function trySilentSignInWithGoogle(
+  clientId: string,
+  loginHint?: string
+): Promise<CachedGoogleSession | null> {
+  if (!clientId.trim() || typeof window === 'undefined') return null;
+  const hint = (loginHint || getLastGoogleEmail()).trim();
+  if (!hint) return null;
+
+  try {
+    await loadGoogleIdentityScript();
+    if (!window.google?.accounts?.oauth2) return null;
+
+    const tokenResp = await new Promise<{ accessToken: string; expiresIn: number } | null>(
+      (resolve) => {
+        let settled = false;
+        const done = (val: { accessToken: string; expiresIn: number } | null) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(val);
+        };
+        const timer = window.setTimeout(() => done(null), 4000);
+
+        const tokenClient = window.google!.accounts!.oauth2!.initTokenClient({
+          client_id: clientId.trim(),
+          scope: DRIVE_SCOPES,
+          hint,
+          callback: (resp) => {
+            if (resp.error || !resp.access_token) {
+              done(null);
+              return;
+            }
+            done({
+              accessToken: resp.access_token,
+              expiresIn: Number(resp.expires_in || 3500),
+            });
+          },
+          error_callback: () => done(null),
+        });
+        tokenClient.requestAccessToken({ prompt: 'none', hint });
+      }
+    );
+
+    if (!tokenResp) return null;
+    const profile = await fetchGoogleUserProfile(tokenResp.accessToken);
+    const expiresAt = Date.now() + Math.max(60, tokenResp.expiresIn - 120) * 1000;
+    const session: CachedGoogleSession = {
+      accessToken: tokenResp.accessToken,
+      profile,
+      expiresAt,
+    };
+    setCachedGoogleSession(session);
+    return session;
+  } catch {
+    return null;
+  }
 }
 
 export async function listDriveErdFiles(accessToken: string): Promise<DriveFileSummary[]> {
