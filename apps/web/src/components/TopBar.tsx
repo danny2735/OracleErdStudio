@@ -11,6 +11,9 @@ import {
   FileCode2,
   LayoutGrid,
   Lock,
+  MoreVertical,
+  PanelLeft,
+  PanelRight,
   Pencil,
   Redo2,
   RefreshCw,
@@ -31,11 +34,23 @@ import {
 
 interface TopBarProps {
   canvasRef: React.MutableRefObject<CanvasHandle | null>;
+  leftOpen: boolean;
+  rightOpen: boolean;
+  onToggleLeft: () => void;
+  onToggleRight: () => void;
   onOpenSqlModal: (tab: 'import' | 'export') => void;
   onOpenDriveModal: () => void;
 }
 
-export function TopBar({ canvasRef, onOpenSqlModal, onOpenDriveModal }: TopBarProps) {
+export function TopBar({
+  canvasRef,
+  leftOpen,
+  rightOpen,
+  onToggleLeft,
+  onToggleRight,
+  onOpenSqlModal,
+  onOpenDriveModal,
+}: TopBarProps) {
   const doc = useErdStore((s) => s.doc);
   const viewMode = useErdStore((s) => s.viewMode);
   const role = useErdStore((s) => s.role);
@@ -60,13 +75,18 @@ export function TopBar({ canvasRef, onOpenSqlModal, onOpenDriveModal }: TopBarPr
   const showToast = useErdStore((s) => s.showToast);
 
   const [exportOpen, setExportOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement>(null);
+  const mobileMenuRef = useRef<HTMLDivElement>(null);
   const jsonInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const close = (e: MouseEvent) => {
       if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
         setExportOpen(false);
+      }
+      if (mobileMenuRef.current && !mobileMenuRef.current.contains(e.target as Node)) {
+        setMobileMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', close);
@@ -106,6 +126,14 @@ export function TopBar({ canvasRef, onOpenSqlModal, onOpenDriveModal }: TopBarPr
     }
   };
 
+  const handleToggleRole = () => {
+    if (roleLockedByDrive) {
+      showToast('info', 'Google Drive 파일 공유 권한에 의해 역할이 결정됩니다.');
+      return;
+    }
+    setRole(role === 'editor' ? 'viewer' : 'editor');
+  };
+
   const viewModes: { id: ViewMode; label: string }[] = [
     { id: 'both', label: '별칭+물리' },
     { id: 'logical', label: '별칭' },
@@ -115,9 +143,22 @@ export function TopBar({ canvasRef, onOpenSqlModal, onOpenDriveModal }: TopBarPr
   const isDriveConnected = Boolean(driveFileId && googleAccessToken);
 
   return (
-    <header className="h-13 shrink-0 bg-slate-900 border-b border-slate-800 px-3 flex items-center justify-between gap-2 select-none z-30">
-      {/* Left: Brand & Document Meta */}
-      <div className="flex items-center gap-2.5 min-w-0">
+    <header className="h-13 shrink-0 bg-slate-900 border-b border-slate-800 px-2 sm:px-3 flex items-center justify-between gap-1.5 sm:gap-2 select-none z-30">
+      {/* Left: Left Panel Toggle + Brand + Document Meta */}
+      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 lg:flex-initial">
+        <button
+          type="button"
+          onClick={onToggleLeft}
+          title={leftOpen ? '좌측 탐색기 숨기기 (Ctrl+B)' : '좌측 탐색기 열기 (Ctrl+B)'}
+          className={`p-1.5 rounded-md border transition-colors shrink-0 ${
+            leftOpen
+              ? 'bg-sky-500/15 border-sky-500/40 text-sky-300'
+              : 'bg-slate-800/80 border-slate-700/70 text-slate-400 hover:text-slate-100'
+          }`}
+        >
+          <PanelLeft className="w-4 h-4" />
+        </button>
+
         <div className="flex items-center gap-2 shrink-0">
           <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-sky-500 to-indigo-600 flex items-center justify-center shadow">
             <Database className="w-4 h-4 text-white" />
@@ -127,18 +168,18 @@ export function TopBar({ canvasRef, onOpenSqlModal, onOpenDriveModal }: TopBarPr
           </span>
         </div>
 
-        <div className="h-5 w-px bg-slate-800 shrink-0" />
+        <div className="h-5 w-px bg-slate-800 shrink-0 hidden sm:block" />
 
         <input
           type="text"
           value={doc.name}
           disabled={role !== 'editor'}
           onChange={(e) => setDocMeta({ name: e.target.value })}
-          className="bg-transparent hover:bg-slate-800/70 focus:bg-slate-800 border border-transparent focus:border-sky-500/60 rounded px-2 py-1 text-xs font-semibold text-slate-100 w-36 xl:w-44 outline-none disabled:opacity-75"
+          className="bg-transparent hover:bg-slate-800/70 focus:bg-slate-800 border border-transparent focus:border-sky-500/60 rounded px-1.5 sm:px-2 py-1 text-xs font-semibold text-slate-100 min-w-0 w-full max-w-[140px] sm:max-w-[180px] outline-none disabled:opacity-75 truncate"
           title="모델 이름"
         />
 
-        <div className="hidden md:flex items-center gap-1 bg-slate-950/80 border border-slate-800 rounded px-2 py-1 shrink-0">
+        <div className="hidden lg:flex items-center gap-1 bg-slate-950/80 border border-slate-800 rounded px-2 py-1 shrink-0">
           <span className="text-[10px] font-semibold text-amber-400">ORACLE</span>
           <input
             type="text"
@@ -152,8 +193,8 @@ export function TopBar({ canvasRef, onOpenSqlModal, onOpenDriveModal }: TopBarPr
         </div>
       </div>
 
-      {/* Center: View Mode + History + Auto Layout + Oracle DDL */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      {/* Center: Desktop Tools (hidden on mobile < md, accessible in Mobile Menu) */}
+      <div className="hidden md:flex items-center gap-1.5 shrink-0">
         <div className="flex items-center bg-slate-950 rounded-md p-0.5 border border-slate-800 shrink-0">
           {viewModes.map((m) => (
             <button
@@ -203,12 +244,11 @@ export function TopBar({ canvasRef, onOpenSqlModal, onOpenDriveModal }: TopBarPr
           className="flex items-center gap-1 px-2 py-1.5 rounded bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-xs font-medium whitespace-nowrap shrink-0 disabled:opacity-40 transition-colors"
         >
           <LayoutGrid className="w-3.5 h-3.5 text-sky-400" />
-          <span className="hidden lg:inline">자동정렬</span>
+          <span className="hidden xl:inline">자동정렬</span>
         </button>
 
         <div className="h-5 w-px bg-slate-800 mx-0.5" />
 
-        {/* Oracle SQL Import / Export */}
         <button
           type="button"
           onClick={() => onOpenSqlModal('import')}
@@ -217,7 +257,8 @@ export function TopBar({ canvasRef, onOpenSqlModal, onOpenDriveModal }: TopBarPr
           title="Oracle DDL(COMMENT ON 포함) 가져오기"
         >
           <FileCode2 className="w-3.5 h-3.5" />
-          <span>SQL Import</span>
+          <span className="hidden lg:inline">SQL Import</span>
+          <span className="lg:hidden">Import</span>
         </button>
         <button
           type="button"
@@ -226,10 +267,11 @@ export function TopBar({ canvasRef, onOpenSqlModal, onOpenDriveModal }: TopBarPr
           title="Oracle DDL(COMMENT ON 포함) 내보내기"
         >
           <Code2 className="w-3.5 h-3.5" />
-          <span>SQL Export</span>
+          <span className="hidden lg:inline">SQL Export</span>
+          <span className="lg:hidden">Export</span>
         </button>
 
-        {/* Export / File Menu */}
+        {/* Desktop Export Dropdown */}
         <div className="relative shrink-0" ref={exportMenuRef}>
           <button
             type="button"
@@ -237,7 +279,7 @@ export function TopBar({ canvasRef, onOpenSqlModal, onOpenDriveModal }: TopBarPr
             className="flex items-center gap-1 px-2 py-1.5 rounded bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-xs font-medium whitespace-nowrap transition-colors"
           >
             <Download className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">내보내기</span>
+            <span className="hidden xl:inline">내보내기</span>
             <ChevronDown className="w-3 h-3" />
           </button>
 
@@ -332,33 +374,30 @@ export function TopBar({ canvasRef, onOpenSqlModal, onOpenDriveModal }: TopBarPr
               </button>
             </div>
           )}
-          <input
-            ref={jsonInputRef}
-            type="file"
-            accept=".json"
-            onChange={handleJsonImport}
-            className="hidden"
-          />
         </div>
       </div>
 
-      {/* Right: Role Badge & Serverless Google Drive Controls */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      {/* Hidden JSON File Input (shared by desktop & mobile menus) */}
+      <input
+        ref={jsonInputRef}
+        type="file"
+        accept=".json"
+        onChange={handleJsonImport}
+        className="hidden"
+      />
+
+      {/* Right: Role Badge + Google Drive + Mobile Tools Menu + Right Panel Toggle */}
+      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        {/* Role Pill (desktop) */}
         <button
           type="button"
-          onClick={() => {
-            if (roleLockedByDrive) {
-              showToast('info', 'Google Drive 파일 공유 권한에 의해 역할이 결정됩니다.');
-              return;
-            }
-            setRole(role === 'editor' ? 'viewer' : 'editor');
-          }}
+          onClick={handleToggleRole}
           title={
             roleLockedByDrive
               ? 'Google Drive 공유 권한으로 자동 설정됨'
               : '클릭하여 로컬 테스트용 편집자/열람자 권한 전환'
           }
-          className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 border transition-colors ${
+          className={`hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 border transition-colors ${
             role === 'editor'
               ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
               : 'bg-amber-500/15 border-amber-500/40 text-amber-300'
@@ -382,7 +421,7 @@ export function TopBar({ canvasRef, onOpenSqlModal, onOpenDriveModal }: TopBarPr
         <button
           type="button"
           onClick={onOpenDriveModal}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs whitespace-nowrap shrink-0 transition-colors ${
+          className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg border text-xs whitespace-nowrap shrink-0 transition-colors ${
             driveSyncStatus === 'conflict'
               ? 'bg-rose-500/20 border-rose-500/60 text-rose-200'
               : isDriveConnected
@@ -396,8 +435,8 @@ export function TopBar({ canvasRef, onOpenSqlModal, onOpenDriveModal }: TopBarPr
           }
         >
           <Cloud className={`w-3.5 h-3.5 ${isDriveConnected ? 'text-sky-400' : 'text-slate-400'}`} />
-          <span className="max-w-[130px] truncate">
-            {isDriveConnected ? driveFileName || 'Drive 파일' : 'Google Drive'}
+          <span className="hidden sm:inline max-w-[110px] truncate">
+            {isDriveConnected ? driveFileName || 'Drive' : 'Google Drive'}
           </span>
           {isDriveConnected && (
             <>
@@ -412,7 +451,7 @@ export function TopBar({ canvasRef, onOpenSqlModal, onOpenDriveModal }: TopBarPr
           )}
         </button>
 
-        {/* Instant Refresh & Save when connected to Drive */}
+        {/* Quick Drive Refresh & Save */}
         {isDriveConnected && (
           <>
             <button
@@ -429,10 +468,10 @@ export function TopBar({ canvasRef, onOpenSqlModal, onOpenDriveModal }: TopBarPr
                 onClick={() => void saveCurrentToDrive({ silent: false })}
                 disabled={driveSyncStatus === 'saving'}
                 title={lastSavedAt ? `마지막 저장: ${lastSavedAt}` : 'Google Drive에 저장'}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white text-xs font-medium whitespace-nowrap shrink-0 disabled:opacity-50"
+                className="flex items-center gap-1 px-2 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white text-xs font-medium whitespace-nowrap shrink-0 disabled:opacity-50"
               >
                 <Save className="w-3.5 h-3.5" />
-                <span className="hidden lg:inline">
+                <span className="hidden xl:inline">
                   {driveSyncStatus === 'saving' ? '저장중' : '저장'}
                 </span>
               </button>
@@ -444,9 +483,231 @@ export function TopBar({ canvasRef, onOpenSqlModal, onOpenDriveModal }: TopBarPr
           type="button"
           onClick={handleCopyShareLink}
           title="공유 링크 복사"
-          className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors shrink-0"
+          className="hidden sm:flex p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors shrink-0"
         >
           <Share2 className="w-3.5 h-3.5" />
+        </button>
+
+        {/* Mobile Tools Overflow Menu (< md) */}
+        <div className="relative md:hidden shrink-0" ref={mobileMenuRef}>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+            title="도구 메뉴"
+            className={`p-1.5 rounded-md border transition-colors ${
+              mobileMenuOpen
+                ? 'bg-sky-500/20 border-sky-500/50 text-sky-200'
+                : 'bg-slate-800 border-slate-700 text-slate-200'
+            }`}
+          >
+            <MoreVertical className="w-4 h-4" />
+          </button>
+
+          {mobileMenuOpen && (
+            <div className="absolute right-0 mt-1.5 w-64 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl p-3 z-50 text-xs space-y-3">
+              {/* View Mode */}
+              <div>
+                <div className="text-[10px] font-semibold text-slate-500 uppercase mb-1.5">
+                  보기 모드
+                </div>
+                <div className="grid grid-cols-3 gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800">
+                  {viewModes.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setViewMode(m.id)}
+                      className={`py-1.5 rounded text-[11px] font-medium ${
+                        viewMode === m.id
+                          ? 'bg-sky-600 text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Schema & Role */}
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <div className="text-[10px] font-semibold text-slate-500 mb-1">Oracle 스키마</div>
+                  <input
+                    type="text"
+                    value={doc.schema}
+                    disabled={role !== 'editor'}
+                    onChange={(e) => setDocMeta({ schema: e.target.value.toUpperCase() })}
+                    placeholder="SCHEMA"
+                    className="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 font-mono text-[11px] text-slate-100 uppercase outline-none"
+                  />
+                </div>
+                <div>
+                  <div className="text-[10px] font-semibold text-slate-500 mb-1">현재 권한</div>
+                  <button
+                    type="button"
+                    onClick={handleToggleRole}
+                    className={`w-full py-1 px-2 rounded border text-[11px] font-semibold flex items-center justify-center gap-1 ${
+                      role === 'editor'
+                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                        : 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                    }`}
+                  >
+                    {role === 'editor' ? '편집자' : '열람 전용'}
+                    {roleLockedByDrive && <Lock className="w-3 h-3" />}
+                  </button>
+                </div>
+              </div>
+
+              {/* Quick Actions */}
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  disabled={role !== 'editor' || pastLen === 0}
+                  onClick={() => {
+                    undo();
+                    setMobileMenuOpen(false);
+                  }}
+                  className="flex items-center justify-center gap-1 py-1.5 rounded bg-slate-800 text-slate-200 disabled:opacity-35"
+                >
+                  <Undo2 className="w-3.5 h-3.5" /> 취소
+                </button>
+                <button
+                  type="button"
+                  disabled={role !== 'editor' || futureLen === 0}
+                  onClick={() => {
+                    redo();
+                    setMobileMenuOpen(false);
+                  }}
+                  className="flex items-center justify-center gap-1 py-1.5 rounded bg-slate-800 text-slate-200 disabled:opacity-35"
+                >
+                  <Redo2 className="w-3.5 h-3.5" /> 다시
+                </button>
+                <button
+                  type="button"
+                  disabled={role !== 'editor'}
+                  onClick={() => {
+                    applyAutoLayout('LR');
+                    setMobileMenuOpen(false);
+                    window.setTimeout(() => canvasRef.current?.fitView(), 80);
+                  }}
+                  className="flex items-center justify-center gap-1 py-1.5 rounded bg-slate-800 text-sky-300 disabled:opacity-35"
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" /> 정렬
+                </button>
+              </div>
+
+              {/* Oracle SQL */}
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  disabled={role !== 'editor'}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenSqlModal('import');
+                  }}
+                  className="flex items-center justify-center gap-1 py-2 rounded bg-amber-500/15 border border-amber-500/40 text-amber-200 font-medium disabled:opacity-40"
+                >
+                  <FileCode2 className="w-3.5 h-3.5" /> SQL Import
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenSqlModal('export');
+                  }}
+                  className="flex items-center justify-center gap-1 py-2 rounded bg-sky-500/15 border border-sky-500/40 text-sky-200 font-medium"
+                >
+                  <Code2 className="w-3.5 h-3.5" /> SQL Export
+                </button>
+              </div>
+
+              {/* Export & Share */}
+              <div className="border-t border-slate-800 pt-2 space-y-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    canvasRef.current?.exportImage('png');
+                  }}
+                  className="w-full text-left px-2 py-1.5 rounded hover:bg-slate-800 text-slate-200"
+                >
+                  PNG 이미지 저장
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    downloadTextFile(`${doc.name || 'erd'}_spec.html`, exportHtmlSpec(doc), 'text/html;charset=utf-8');
+                    showToast('success', 'HTML 테이블 정의서를 저장했습니다.');
+                  }}
+                  className="w-full text-left px-2 py-1.5 rounded hover:bg-slate-800 text-slate-200"
+                >
+                  HTML 테이블 정의서 저장
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    downloadTextFile(`${doc.name || 'erd'}_spec.csv`, exportCsvSpec(doc), 'text/csv;charset=utf-8');
+                    showToast('success', 'Excel CSV 정의서를 저장했습니다.');
+                  }}
+                  className="w-full text-left px-2 py-1.5 rounded hover:bg-slate-800 text-slate-200"
+                >
+                  Excel CSV 정의서 저장
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    downloadTextFile(
+                      `${doc.name || 'model'}.erd.json`,
+                      JSON.stringify(doc, null, 2),
+                      'application/json;charset=utf-8'
+                    );
+                    showToast('success', '로컬 JSON 파일로 백업했습니다.');
+                  }}
+                  className="w-full text-left px-2 py-1.5 rounded hover:bg-slate-800 text-slate-200"
+                >
+                  JSON 백업 다운로드
+                </button>
+                <button
+                  type="button"
+                  disabled={role !== 'editor'}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    jsonInputRef.current?.click();
+                  }}
+                  className="w-full text-left px-2 py-1.5 rounded hover:bg-slate-800 text-slate-200 disabled:opacity-40"
+                >
+                  JSON 파일 불러오기
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    void handleCopyShareLink();
+                  }}
+                  className="w-full text-left px-2 py-1.5 rounded hover:bg-slate-800 text-sky-300 font-medium"
+                >
+                  공유 링크 복사
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Right Panel Toggle */}
+        <button
+          type="button"
+          onClick={onToggleRight}
+          title={rightOpen ? '우측 속성 패널 숨기기' : '우측 속성 패널 열기'}
+          className={`p-1.5 rounded-md border transition-colors shrink-0 ${
+            rightOpen
+              ? 'bg-sky-500/15 border-sky-500/40 text-sky-300'
+              : 'bg-slate-800/80 border-slate-700/70 text-slate-400 hover:text-slate-100'
+          }`}
+        >
+          <PanelRight className="w-4 h-4" />
         </button>
       </div>
     </header>

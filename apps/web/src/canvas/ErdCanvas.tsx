@@ -326,19 +326,19 @@ export function ErdCanvas({ canvasRef }: ErdCanvasProps) {
 
       {/* Relation creation helper banner */}
       {relationTool && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 px-4 py-2 rounded-full bg-emerald-500/20 border border-emerald-400/60 text-emerald-200 text-xs font-medium shadow-lg backdrop-blur">
-          <span>
-            {relationTool.identifying ? '식별(실선)' : '비식별(점선)'} {relationTool.cardinality} 관계 생성:{' '}
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2 rounded-2xl sm:rounded-full bg-emerald-500/20 border border-emerald-400/60 text-emerald-200 text-[11px] sm:text-xs font-medium shadow-lg backdrop-blur max-w-[92vw]">
+          <span className="truncate sm:whitespace-normal">
+            {relationTool.identifying ? '식별(실선)' : '비식별(점선)'} {relationTool.cardinality}:{' '}
             <strong>
               {!relationTool.sourceTableId
-                ? '1단계 — 부모(1) 테이블을 클릭하세요'
-                : '2단계 — 자식(N) 테이블을 클릭하세요 (자기참조 가능)'}
+                ? '1단계 — 부모(1) 테이블 선택'
+                : '2단계 — 자식(N) 테이블 선택'}
             </strong>
           </span>
           <button
             type="button"
             onClick={cancelRelationTool}
-            className="p-0.5 rounded-full hover:bg-emerald-500/30"
+            className="p-0.5 rounded-full hover:bg-emerald-500/30 shrink-0"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -347,8 +347,8 @@ export function ErdCanvas({ canvasRef }: ErdCanvasProps) {
 
       {/* Viewer mode watermark pill */}
       {role === 'viewer' && (
-        <div className="absolute top-3 right-3 z-20 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-300 text-xs font-medium">
-          열람 전용 모드 (Viewer) — 조회·검색·SQL 복사 가능
+        <div className="absolute top-3 right-3 z-20 px-2.5 sm:px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[10.5px] sm:text-xs font-medium max-w-[90vw] truncate">
+          열람 전용 (Viewer)
         </div>
       )}
 
@@ -376,6 +376,7 @@ export function ErdCanvas({ canvasRef }: ErdCanvasProps) {
         <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#1e293b" />
         <Controls />
         <MiniMap
+          className="hidden sm:block"
           nodeColor={(n) => (n.data as TableNodeData)?.table?.color || '#475569'}
           maskColor="rgba(2, 6, 23, 0.72)"
         />

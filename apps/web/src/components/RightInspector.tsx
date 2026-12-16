@@ -9,6 +9,7 @@ import {
   Plus,
   Table2,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useErdStore } from '../store/erdStore';
 import {
@@ -18,7 +19,11 @@ import {
   TABLE_COLORS,
 } from '../model/types';
 
-export function RightInspector() {
+interface RightInspectorProps {
+  onClose?: () => void;
+}
+
+export function RightInspector({ onClose }: RightInspectorProps) {
   const doc = useErdStore((s) => s.doc);
   const selectedTableId = useErdStore((s) => s.selectedTableId);
   const selectedRelationId = useErdStore((s) => s.selectedRelationId);
@@ -47,12 +52,27 @@ export function RightInspector() {
 
   if (!selectedTable && !selectedRelation) {
     return (
-      <aside className="w-[380px] shrink-0 bg-slate-900/95 border-l border-slate-800 flex flex-col items-center justify-center p-6 text-center text-slate-400">
-        <Table2 className="w-10 h-10 text-slate-700 mb-3" />
-        <p className="text-sm font-medium text-slate-300">테이블 또는 관계를 선택하세요</p>
-        <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-          캔버스에서 테이블을 클릭하면 물리/논리명, Oracle 타입, COMMENT ON 설명, 인덱스를 편집할 수 있습니다.
-        </p>
+      <aside className="w-full h-full bg-slate-900/95 border-l border-slate-800 flex flex-col">
+        {onClose && (
+          <div className="px-3.5 py-2.5 border-b border-slate-800 flex items-center justify-between">
+            <span className="text-xs font-bold text-slate-300">속성 패널</span>
+            <button
+              type="button"
+              onClick={onClose}
+              title="우측 패널 숨기기"
+              className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-100"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center text-slate-400">
+          <Table2 className="w-10 h-10 text-slate-700 mb-3" />
+          <p className="text-sm font-medium text-slate-300">테이블 또는 관계를 선택하세요</p>
+          <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+            캔버스에서 테이블을 클릭하면 별칭/물리명, Oracle 타입, COMMENT ON 설명, 인덱스를 편집할 수 있습니다.
+          </p>
+        </div>
       </aside>
     );
   }
@@ -63,21 +83,33 @@ export function RightInspector() {
     const child = doc.tables.find((t) => t.id === selectedRelation.childTableId);
 
     return (
-      <aside className="w-[380px] shrink-0 bg-slate-900/95 border-l border-slate-800 flex flex-col h-full overflow-y-auto">
+      <aside className="w-full h-full bg-slate-900/95 border-l border-slate-800 flex flex-col overflow-y-auto">
         <div className="p-3.5 border-b border-slate-800 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <GitBranch className="w-4 h-4 text-sky-400" />
             <h2 className="text-sm font-bold text-slate-100">관계 (FK) 속성</h2>
           </div>
-          {!readOnly && (
-            <button
-              type="button"
-              onClick={() => deleteRelation(selectedRelation.id)}
-              className="flex items-center gap-1 px-2 py-1 rounded text-xs text-rose-400 hover:bg-rose-500/15"
-            >
-              <Trash2 className="w-3.5 h-3.5" /> 삭제
-            </button>
-          )}
+          <div className="flex items-center gap-1">
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={() => deleteRelation(selectedRelation.id)}
+                className="flex items-center gap-1 px-2 py-1 rounded text-xs text-rose-400 hover:bg-rose-500/15"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> 삭제
+              </button>
+            )}
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                title="우측 패널 숨기기"
+                className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
 
         {readOnly && (
@@ -222,7 +254,7 @@ export function RightInspector() {
   const tbl = selectedTable!;
 
   return (
-    <aside className="w-[410px] shrink-0 bg-slate-900/95 border-l border-slate-800 flex flex-col h-full">
+    <aside className="w-full h-full bg-slate-900/95 border-l border-slate-800 flex flex-col">
       {/* Oracle type autocomplete datalist */}
       <datalist id="oracle-data-types">
         {ORACLE_COMMON_TYPES.map((t) => (
@@ -237,15 +269,27 @@ export function RightInspector() {
             <span className="w-3 h-3 rounded" style={{ backgroundColor: tbl.color }} />
             <h2 className="text-sm font-bold text-slate-100">테이블 속성</h2>
           </div>
-          {!readOnly && (
-            <button
-              type="button"
-              onClick={() => deleteTable(tbl.id)}
-              className="flex items-center gap-1 px-2 py-1 rounded text-xs text-rose-400 hover:bg-rose-500/15"
-            >
-              <Trash2 className="w-3.5 h-3.5" /> 삭제
-            </button>
-          )}
+          <div className="flex items-center gap-1">
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={() => deleteTable(tbl.id)}
+                className="flex items-center gap-1 px-2 py-1 rounded text-xs text-rose-400 hover:bg-rose-500/15"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> 삭제
+              </button>
+            )}
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                title="우측 패널 숨기기"
+                className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
 
         {readOnly && (

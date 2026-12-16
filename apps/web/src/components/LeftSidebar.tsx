@@ -7,15 +7,18 @@ import {
   Search,
   Table2,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useErdStore } from '../store/erdStore';
 import { CanvasHandle } from '../canvas/ErdCanvas';
 
 interface LeftSidebarProps {
   canvasRef: React.MutableRefObject<CanvasHandle | null>;
+  onClose?: () => void;
+  onSelectItemMobile?: () => void;
 }
 
-export function LeftSidebar({ canvasRef }: LeftSidebarProps) {
+export function LeftSidebar({ canvasRef, onClose, onSelectItemMobile }: LeftSidebarProps) {
   const doc = useErdStore((s) => s.doc);
   const selectedTableId = useErdStore((s) => s.selectedTableId);
   const selectedRelationId = useErdStore((s) => s.selectedRelationId);
@@ -50,13 +53,33 @@ export function LeftSidebar({ canvasRef }: LeftSidebarProps) {
   const tableById = new Map(doc.tables.map((t) => [t.id, t]));
 
   return (
-    <aside className="w-64 shrink-0 bg-slate-900/95 border-r border-slate-800 flex flex-col h-full select-none">
+    <aside className="w-full h-full bg-slate-900/95 border-r border-slate-800 flex flex-col select-none">
+      {/* Panel Header with Hide Button */}
+      <div className="px-3 py-2 border-b border-slate-800 flex items-center justify-between">
+        <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+          탐색기 &amp; 도구
+        </span>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            title="좌측 패널 숨기기"
+            className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-100 transition-colors"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+
       {/* Quick Creation Tools */}
       <div className="p-3 border-b border-slate-800 space-y-2">
         <button
           type="button"
           disabled={role !== 'editor'}
-          onClick={() => addTable()}
+          onClick={() => {
+            addTable();
+            onSelectItemMobile?.();
+          }}
           className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold shadow transition-colors disabled:opacity-40"
         >
           <Plus className="w-4 h-4" />
@@ -67,11 +90,14 @@ export function LeftSidebar({ canvasRef }: LeftSidebarProps) {
           <button
             type="button"
             disabled={role !== 'editor'}
-            onClick={() =>
-              relationTool?.identifying && relationTool.cardinality === '1:N'
-                ? cancelRelationTool()
-                : startRelationTool(true, '1:N')
-            }
+            onClick={() => {
+              if (relationTool?.identifying && relationTool.cardinality === '1:N') {
+                cancelRelationTool();
+              } else {
+                startRelationTool(true, '1:N');
+                onSelectItemMobile?.();
+              }
+            }}
             className={`px-1.5 py-1.5 rounded text-[10.5px] font-medium border transition-colors disabled:opacity-40 ${
               relationTool?.identifying && relationTool.cardinality === '1:N'
                 ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
@@ -84,11 +110,14 @@ export function LeftSidebar({ canvasRef }: LeftSidebarProps) {
           <button
             type="button"
             disabled={role !== 'editor'}
-            onClick={() =>
-              relationTool && !relationTool.identifying && relationTool.cardinality === '1:N'
-                ? cancelRelationTool()
-                : startRelationTool(false, '1:N')
-            }
+            onClick={() => {
+              if (relationTool && !relationTool.identifying && relationTool.cardinality === '1:N') {
+                cancelRelationTool();
+              } else {
+                startRelationTool(false, '1:N');
+                onSelectItemMobile?.();
+              }
+            }}
             className={`px-1.5 py-1.5 rounded text-[10.5px] font-medium border transition-colors disabled:opacity-40 ${
               relationTool && !relationTool.identifying && relationTool.cardinality === '1:N'
                 ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
@@ -101,11 +130,14 @@ export function LeftSidebar({ canvasRef }: LeftSidebarProps) {
           <button
             type="button"
             disabled={role !== 'editor'}
-            onClick={() =>
-              relationTool && !relationTool.identifying && relationTool.cardinality === '1:1'
-                ? cancelRelationTool()
-                : startRelationTool(false, '1:1')
-            }
+            onClick={() => {
+              if (relationTool && !relationTool.identifying && relationTool.cardinality === '1:1') {
+                cancelRelationTool();
+              } else {
+                startRelationTool(false, '1:1');
+                onSelectItemMobile?.();
+              }
+            }}
             className={`px-1.5 py-1.5 rounded text-[10.5px] font-medium border transition-colors disabled:opacity-40 ${
               relationTool && !relationTool.identifying && relationTool.cardinality === '1:1'
                 ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
@@ -151,6 +183,7 @@ export function LeftSidebar({ canvasRef }: LeftSidebarProps) {
                   onClick={() => {
                     selectTable(tbl.id);
                     canvasRef.current?.focusTable(tbl.id);
+                    onSelectItemMobile?.();
                   }}
                   className={`group flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md cursor-pointer transition-colors ${
                     isSelected
@@ -229,7 +262,10 @@ export function LeftSidebar({ canvasRef }: LeftSidebarProps) {
               return (
                 <div
                   key={rel.id}
-                  onClick={() => selectRelation(rel.id)}
+                  onClick={() => {
+                    selectRelation(rel.id);
+                    onSelectItemMobile?.();
+                  }}
                   className={`px-2 py-1.5 rounded-md cursor-pointer text-xs transition-colors border ${
                     isSelected
                       ? 'bg-sky-500/20 border-sky-500/40 text-sky-100'
