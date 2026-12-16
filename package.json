@@ -1,0 +1,13 @@
+{
+  "name": "oracle-erd-studio",
+  "private": true,
+  "workspaces": [
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "npm -w @ora-erd/web run dev",
+    "build": "npm -w @ora-erd/web run build",
+    "preview": "npm -w @ora-erd/web run preview",
+    "test": "npm -w @ora-erd/web run test"
+  }
+}
